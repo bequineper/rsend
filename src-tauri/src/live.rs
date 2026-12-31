@@ -243,6 +243,17 @@ impl Tool {
         Ok(c)
     }
     fn query(&self, verb: &str, args: &[&str], engine: Option<&Engine>) -> Result<Vec<u8>> {
+        let (ok, out, errors) = self.run_query(verb, args, engine)?;
+        if out.len() >= 64 * 1024 * 1024 {
+            return Err("A pasta é grande demais para listar. Escolha uma subpasta.".into());
+        }
+        if !ok {
+            return Err(failure(&errors));
+        }
+        Ok(out)
+    }
+    /// Executa o rclone e devolve (sucesso, stdout, stderr amigável).
+    fn run_query(&self, verb: &str, args: &[&str], engine: Option<&Engine>) -> Result<(bool, Vec<u8>, String)> {
         let mut child = self
             .command(verb)?
             .arg("--retries=1")
@@ -283,13 +294,7 @@ impl Tool {
             .and_then(|x| x.ok())
             .ok_or("Erro ao ler o rclone.")?;
         let errors = errors.join().unwrap_or_default();
-        if result.len() >= 64 * 1024 * 1024 {
-            return Err("A pasta é grande demais para listar. Escolha uma subpasta.".into());
-        }
-        if !status.success() {
-            return Err(failure(&String::from_utf8_lossy(&errors)));
-        }
-        Ok(result)
+        Ok((status.success(), result, String::from_utf8_lossy(&errors).into_owned()))
     }
     fn drives(&self) -> Result<Vec<String>> {
         let list: Vec<Value> =
@@ -456,6 +461,267 @@ pub async fn list_entries(
         local(&authorized, &parts)?.to_str().ok_or(BAD)?.into()
     };
     tool.list(&path, None)
+}
+
+const EXISTS: &str = "Já existe um item com esse nome.";
+const BAD_NAME: &str = "Nome de pasta inválido. Evite /, \\ e caracteres de controle.";
+
+fn create_local_folder(authorized: &Path, parts: &[String], name: &str) -> Result<PathBuf> {
+    if !valid(name) {
+        return Err(BAD_NAME.into());
+    }
+    let parent = local(authorized, parts)?;
+    let target = parent.join(name);
+    match fs::symlink_metadata(&target) {
+        Ok(_) => return Err(EXISTS.into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err("Não foi possível verificar a pasta. Confira as permissões.".into()),
+    }
+    fs::create_dir(&target).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            EXISTS.to_string()
+        } else {
+            "Não foi possível criar a pasta. Confira as permissões do volume.".to_string()
+        }
+    })?;
+    Ok(target)
+}
+
+fn create_remote_folder(tool: &Tool, drive: &str, parts: &[String], name: &str) -> Result<String> {
+    if !valid(name) {
+        return Err(BAD_NAME.into());
+    }
+    let parent = tool.remote(drive, parts)?;
+    let items = tool
+        .list(&parent, None)
+        .map_err(|_| "Não foi possível abrir a pasta no Drive. Atualize e tente novamente.")?;
+    if items.iter().any(|e| e.name == name) {
+        return Err(EXISTS.into());
+    }
+    let target = if parent.ends_with(':') {
+        format!("{parent}{name}")
+    } else {
+        format!("{parent}/{name}")
+    };
+    let out = tool
+        .command("mkdir")?
+        .arg("--retries=1")
+        .arg("--")
+        .arg(&target)
+        .output()
+        .map_err(|_| MISSING)?;
+    if !out.status.success() {
+        let raw = String::from_utf8_lossy(&out.stderr);
+        if raw.to_ascii_lowercase().contains("already exists") {
+            return Err(EXISTS.into());
+        }
+        return Err(failure(&raw));
+    }
+    Ok(target)
+}
+
+#[tauri::command]
+pub async fn create_folder(
+    engine: State<'_, Engine>,
+    root: Option<PathBuf>,
+    drive: Option<String>,
+    parts: Vec<String>,
+    name: String,
+) -> Result<String> {
+    let tool = Tool::default();
+    if let Some(drive) = drive {
+        return create_remote_folder(&tool, &drive, &parts, &name);
+    }
+    let authorized = engine.lock().root.clone().ok_or(BAD)?;
+    if Some(&authorized) != root.as_ref() {
+        return Err(BAD.into());
+    }
+    create_local_folder(&authorized, &parts, &name)?
+        .to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| BAD.into())
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountInfo {
+    drive: String,
+    email: Option<String>,
+    display_name: Option<String>,
+    total_bytes: Option<u64>,
+    used_bytes: Option<u64>,
+    free_bytes: Option<u64>,
+    status: String,
+    message: Option<String>,
+}
+
+fn account_status(success: bool, raw: &str) -> (&'static str, Option<String>) {
+    if success {
+        return ("connected", None);
+    }
+    let m = raw.to_ascii_lowercase();
+    if m.contains("invalid_grant") || m.contains("oauth") || m.contains("expired") {
+        (
+            "reauth",
+            Some("A autorização expirou. Clique em Reconectar para entrar de novo.".into()),
+        )
+    } else if m.contains("password") || m.contains("encrypted") {
+        ("reauth", Some(failure(raw)))
+    } else {
+        ("unavailable", Some(failure(raw)))
+    }
+}
+
+fn parse_about(raw: &[u8]) -> (Option<u64>, Option<u64>, Option<u64>) {
+    match serde_json::from_slice::<Value>(raw) {
+        Ok(v) => (v["total"].as_u64(), v["used"].as_u64(), v["free"].as_u64()),
+        Err(_) => (None, None, None),
+    }
+}
+
+fn parse_userinfo(raw: &str) -> (Option<String>, Option<String>) {
+    let (mut email, mut name) = (None, None);
+    for line in raw.lines() {
+        let line = line.trim();
+        if let Some(v) = line.strip_prefix("Email:") {
+            let v = v.trim();
+            if !v.is_empty() {
+                email = Some(v.to_owned());
+            }
+        } else if let Some(v) = line.strip_prefix("Name:") {
+            let v = v.trim();
+            if !v.is_empty() {
+                name = Some(v.to_owned());
+            }
+        }
+    }
+    (email, name)
+}
+
+/// Consulta identificação e espaço da conexão. Nunca devolve tokens nem o conteúdo do config.
+fn account_info(tool: &Tool, drive: &str) -> Result<AccountInfo> {
+    if !valid(drive) || !tool.drives()?.iter().any(|d| d == drive) {
+        return Err("Selecione uma conexão Google Drive configurada no rclone.".into());
+    }
+    let target = format!("{drive}:");
+    let (ok, out, err) = tool.run_query("about", &["--json", &target], None)?;
+    let (total_bytes, used_bytes, free_bytes) = if ok { parse_about(&out) } else { (None, None, None) };
+    let (status, message) = account_status(ok, &err);
+    let (email, display_name) = match tool.run_query("config", &["userinfo", &target], None) {
+        Ok((true, out, _)) => parse_userinfo(&String::from_utf8_lossy(&out)),
+        _ => (None, None),
+    };
+    Ok(AccountInfo {
+        drive: drive.to_owned(),
+        email,
+        display_name,
+        total_bytes,
+        used_bytes,
+        free_bytes,
+        status: status.into(),
+        message,
+    })
+}
+
+#[tauri::command]
+pub async fn drive_account_info(drive: String) -> Result<AccountInfo> {
+    account_info(&Tool::default(), &drive)
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Volume {
+    name: String,
+    path: String,
+    total_bytes: Option<u64>,
+    free_bytes: Option<u64>,
+    external: bool,
+}
+
+/// Linhas do `df -kP`: (ponto de montagem, total em bytes, livre em bytes).
+fn parse_df(raw: &str) -> Vec<(String, u64, u64)> {
+    let mut rows = Vec::new();
+    for line in raw.lines().skip(1) {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() < 6 {
+            continue;
+        }
+        let (Ok(total), Ok(free)) = (cols[1].parse::<u64>(), cols[3].parse::<u64>()) else {
+            continue;
+        };
+        rows.push((cols[5..].join(" "), total.saturating_mul(1024), free.saturating_mul(1024)));
+    }
+    rows
+}
+
+fn mount_points() -> Vec<PathBuf> {
+    let mut out = vec![PathBuf::from("/")];
+    let mut bases: Vec<PathBuf> = Vec::new();
+    #[cfg(target_os = "macos")]
+    bases.push(PathBuf::from("/Volumes"));
+    #[cfg(not(target_os = "macos"))]
+    {
+        if let Ok(user) = std::env::var("USER") {
+            if valid(&user) {
+                bases.push(PathBuf::from(format!("/media/{user}")));
+                bases.push(PathBuf::from(format!("/run/media/{user}")));
+            }
+        }
+        bases.push(PathBuf::from("/media"));
+        bases.push(PathBuf::from("/mnt"));
+    }
+    for base in bases {
+        let Ok(rd) = fs::read_dir(&base) else { continue };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() && !p.is_symlink() && !out.contains(&p) {
+                out.push(p);
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn volume_name(path: &Path) -> Option<String> {
+    if path == Path::new("/") {
+        return Some(if cfg!(target_os = "macos") { "Macintosh HD" } else { "Sistema" }.into());
+    }
+    path.file_name().map(|n| n.to_string_lossy().into_owned()).filter(|n| !n.is_empty())
+}
+
+fn volumes_for(points: Vec<PathBuf>) -> Vec<Volume> {
+    let mut out = Vec::new();
+    for path in points {
+        let Some(name) = volume_name(&path) else { continue };
+        let df = Command::new("df")
+            .arg("-kP")
+            .arg(&path)
+            .output()
+            .ok()
+            .filter(|o| o.status.success());
+        let sizes = df.as_ref().and_then(|o| {
+            parse_df(&String::from_utf8_lossy(&o.stdout))
+                .last()
+                .map(|r| (Some(r.1), Some(r.2)))
+        });
+        let (total_bytes, free_bytes) = sizes.unwrap_or((None, None));
+        out.push(Volume {
+            name,
+            path: path.to_string_lossy().into_owned(),
+            total_bytes,
+            free_bytes,
+            external: path != Path::new("/"),
+        });
+    }
+    out
+}
+
+/// Volumes locais e externos (SSDs, HDs, cartões) com espaço livre quando disponível.
+#[tauri::command]
+pub fn local_volumes() -> Result<Vec<Volume>> {
+    Ok(volumes_for(mount_points()))
 }
 
 // O rclone recebe a oportunidade de limpar o arquivo parcial antes da finalização forçada.
@@ -2014,8 +2280,54 @@ mod tests {
         f.engine.lock().cancel = true;
         assert!(run().is_err());
     }
+
+    #[test]
+    fn parses_account_and_volume_outputs() {
+        let (t, u, f) = parse_about(br#"{"total":100,"used":40,"free":60}"#);
+        assert_eq!((t, u, f), (Some(100), Some(40), Some(60)));
+        assert_eq!(parse_about(b"nao e json"), (None, None, None));
+        let (email, name) = parse_userinfo("Email: rive@example.com\nName: RIVE Studio\n");
+        assert_eq!(email.as_deref(), Some("rive@example.com"));
+        assert_eq!(name.as_deref(), Some("RIVE Studio"));
+        assert_eq!(parse_userinfo("sem dados"), (None, None));
+        let rows = parse_df(
+            "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk3s1 100 40 60 40% /Volumes/SSD A\n",
+        );
+        assert_eq!(rows, vec![("/Volumes/SSD A".to_string(), 102_400, 61_440)]);
+        assert!(parse_df("cabecalho\nlinha invalida\n").is_empty());
+        assert_eq!(account_status(true, ""), ("connected", None));
+        assert_eq!(account_status(false, "oauth2: invalid_grant").0, "reauth");
+        assert_eq!(account_status(false, "dial tcp: timeout").0, "unavailable");
+        assert_eq!(volume_name(Path::new("/Volumes/RIVE_SSD")).as_deref(), Some("RIVE_SSD"));
+        let v = volumes_for(vec![PathBuf::from("/")]);
+        assert_eq!(v.len(), 1);
+        assert!(v[0].total_bytes.is_some_and(|b| b > 0));
+        assert!(!v[0].external);
+    }
+
+    #[test]
+    fn creates_folders_without_overwriting() {
+        let fx = Fixture::new();
+        let dir = fx.mac.canonicalize().unwrap();
+        let created = create_local_folder(&dir, &[], "Dia 01").unwrap();
+        assert!(created.is_dir());
+        assert_eq!(create_local_folder(&dir, &[], "Dia 01").unwrap_err(), EXISTS);
+        fs::write(fx.mac.join("arquivo.txt"), b"x").unwrap();
+        assert_eq!(create_local_folder(&dir, &[], "arquivo.txt").unwrap_err(), EXISTS);
+        assert_eq!(fs::read(fx.mac.join("arquivo.txt")).unwrap(), b"x");
+        assert_eq!(create_local_folder(&dir, &[], "a/b").unwrap_err(), BAD_NAME);
+        assert_eq!(create_local_folder(&dir, &["..".into()], "x").unwrap_err(), BAD);
+        let sub = create_local_folder(&dir, &[], "Sub").unwrap();
+        assert!(create_local_folder(&dir, &["Sub".into()], "Dia 02").unwrap().starts_with(&sub));
+        let target = create_remote_folder(&fx.tool, "Mídia", &[], "Projeto").unwrap();
+        assert_eq!(target, "Mídia:Projeto");
+        assert!(fx.cloud.join("Projeto").is_dir());
+        assert_eq!(create_remote_folder(&fx.tool, "Mídia", &[], "Projeto").unwrap_err(), EXISTS);
+        assert_eq!(create_remote_folder(&fx.tool, "Outro", &[], "X").unwrap_err(), "Selecione uma conexão Google Drive configurada no rclone.");
+    }
 }
 #[cfg(feature = "benchmark-cli")]
 mod bench_cli;
+
 #[cfg(feature = "benchmark-cli")]
 pub use bench_cli::benchmark_transfer;
