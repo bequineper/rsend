@@ -45,3 +45,6 @@ Para investigar os 183 versus 67 Mbps anteriores, replicar em condições equiva
 
 ## API Drive e downloads parciais
 A documentação oficial prevê intervalos de bytes com o cabeçalho Range para arquivos blob, mas não para exportação de documentos Google Workspace: https://developers.google.com/workspace/drive/api/guides/manage-downloads. Isso torna segmentação uma possibilidade, não uma garantia de ganho ou prova da causa observada.
+
+## Cliente Go para Drive
+O pacote oficial `google.golang.org/api/drive/v3` fornece acesso à API Drive e afirma estar em manutenção, com correções críticas e de segurança, mas sem novos recursos: https://pkg.go.dev/google.golang.org/api/drive/v3. É uma biblioteca de API, não uma demonstração de motor mais rápido; integração, proteção contra conflitos e benchmark permanecem trabalho futuro. Não foi instalada nem medida nesta etapa.
