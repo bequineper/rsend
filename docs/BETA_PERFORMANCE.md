@@ -18,3 +18,5 @@ Ainda não há causalidade estabelecida. Compilação debug vs release, variaç�
 
 ## Outra alternativa
 - [DriveSync / dsync](https://github.com/scaleninja/drivesync): cliente Rust focado em uma pasta local e uma pasta Drive. O README relata plano antes de mudanças, sem exclusão por padrão, MD5, transferências paralelas e uploads retomáveis. É uma hipótese para avaliação futura, não prova de superioridade; não foi instalado nem testado nesta etapa.
+
+A etapa inicial é de uso único: o marcador `stage1-started` impede nova execução mesmo após falha ou interrupção, evitando reiniciar o orçamento acumulado silenciosamente. O download direto usa os padrões do rclone em pasta nova; os resultados são exploratórios e não autorizam automaticamente uma nova rodada.

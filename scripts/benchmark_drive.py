@@ -92,6 +92,11 @@ def main():
     if base.is_symlink():
         raise RuntimeError("symlink base")
     sandbox = "rsend-bench-" + uuid.uuid4().hex
+    # Fail closed across invocations: this initial traffic budget may be spent only once.
+    with (base / "stage1-started").open("x", encoding="utf-8") as marker:
+        marker.write(sandbox + "\n")
+        marker.flush()
+        os.fsync(marker.fileno())
     run = base / sandbox
     run.mkdir(mode=0o700)
     source_dir = run / "input"
