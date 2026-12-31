@@ -3,19 +3,22 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  ChevronLeft,
   ChevronRight,
   Cloud,
   File,
   FileVideo,
   Folder,
   FolderOpen,
+  FolderPlus,
   HardDrive,
   RefreshCw,
   Search,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { formatBytes } from "../utils/format";
-import type { Pane } from "./browser";
+import type { Entry, Pane } from "./browser";
 
 interface Props {
   pane: Pane;
@@ -27,7 +30,177 @@ interface Props {
   copy?: () => void;
   locked: boolean;
   canCopy: boolean;
+  /** Recebe os nomes soltos sobre este painel e, se houver, a pasta de destino. */
+  onDrop?: (names: string[], folder?: string) => void;
+  dropHint?: string;
+  notice?: (text: string) => void;
 }
+
+const DRAG_TYPE = "application/x-rsend-names";
+const PAGE = 200;
+const isVideo = (name: string) => /\.(mov|mp4|mxf|braw|avi|mkv)$/i.test(name);
+
+interface MenuItem {
+  label: string;
+  run?: () => void;
+  disabled?: boolean;
+  separator?: boolean;
+}
+function ContextMenu({
+  x,
+  y,
+  items,
+  close,
+}: {
+  x: number;
+  y: number;
+  items: MenuItem[];
+  close: () => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState({ x, y });
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    setPos({
+      x: Math.min(x, window.innerWidth - r.width - 8),
+      y: Math.min(y, window.innerHeight - r.height - 8),
+    });
+    el.querySelector<HTMLButtonElement>("button:not([disabled])")?.focus();
+  }, [x, y]);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        close();
+      }
+    };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, [close]);
+  return (
+    <>
+      <div
+        className="rs-menu-backdrop"
+        onMouseDown={close}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          close();
+        }}
+      />
+      <div
+        ref={ref}
+        role="menu"
+        className="rs-menu"
+        style={{ left: pos.x, top: pos.y }}
+      >
+        {items.map((item, i) =>
+          item.separator ? (
+            <div key={"s" + i} className="rs-menu-sep" role="separator" />
+          ) : (
+            <button
+              key={item.label}
+              role="menuitem"
+              disabled={item.disabled}
+              onClick={() => {
+                close();
+                item.run?.();
+              }}
+            >
+              {item.label}
+            </button>
+          ),
+        )}
+      </div>
+    </>
+  );
+}
+
+function NewFolder({
+  title,
+  create,
+  close,
+}: {
+  title: string;
+  create: (name: string) => Promise<void>;
+  close: () => void;
+}) {
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const invalid = !name.trim() || /[\\/]/.test(name) || name.trim().length > 200;
+  return (
+    <div
+      className="rs-shade"
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && !busy) close();
+      }}
+    >
+      <form
+        className="rs-card rs-confirm"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Nova pasta"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (busy || invalid) return;
+          setBusy(true);
+          setError("");
+          create(name.trim())
+            .then(close)
+            .catch((err) => setError(String(err)))
+            .finally(() => setBusy(false));
+        }}
+      >
+        <h2>Nova pasta</h2>
+        <p>{title}</p>
+        <label className="rs-login-label">
+          Nome da pasta
+          <input
+            autoFocus
+            required
+            maxLength={200}
+            value={name}
+            disabled={busy}
+            placeholder="Ex. Brutos Dia 01"
+            autoComplete="off"
+            onChange={(e) => setName(e.target.value)}
+          />
+        </label>
+        {name && invalid && (
+          <p role="alert">Use um nome sem / ou \.</p>
+        )}
+        {error && (
+          <p role="alert" className="rs-warning">
+            {error}
+          </p>
+        )}
+        <p className="rs-note">
+          Pastas existentes nunca são substituídas.
+        </p>
+        <div className="rs-line">
+          <button
+            type="button"
+            className="rs-secondary"
+            disabled={busy}
+            onClick={close}
+          >
+            Cancelar
+          </button>
+          <button
+            type="submit"
+            className="rs-action rs-right"
+            disabled={busy || invalid}
+          >
+            Criar pasta
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
 export function Panel({
   pane: p,
   drives,
@@ -38,6 +211,9 @@ export function Panel({
   copy,
   locked,
   canCopy,
+  onDrop,
+  dropHint,
+  notice,
 }: Props) {
   const cloud = !!drives;
   const isDestination = side === "destination";
@@ -62,23 +238,180 @@ export function Panel({
         ? "Buscar no destino"
         : "Buscar no Drive";
   const [page, setPage] = useState(0);
+  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] }>();
+  const [folder, setFolder] = useState(false);
+  const [dropping, setDropping] = useState(false);
   const count = p.entries.length;
-  const max = Math.max(0, Math.ceil(count / 200) - 1);
+  const max = Math.max(0, Math.ceil(count / PAGE) - 1);
   const current = Math.min(page, max);
   const selected = new Set(p.selected);
-  const rows = p.entries.slice(current * 200, current * 200 + 200);
-  const toggle = (name: string) =>
-    p.select(
-      selected.has(name)
-        ? p.selected.filter((n) => n !== name)
-        : [...p.selected, name],
-    );
+  const rows = p.entries.slice(current * PAGE, current * PAGE + PAGE);
+  const selectedSize = p.selectedEntries.reduce(
+    (sum, e) => sum + (e.IsDir || e.Size < 0 ? 0 : e.Size),
+    0,
+  );
+  const rootName = cloud
+    ? p.base || "Raiz"
+    : p.base.split("/").filter(Boolean).pop() || "Raiz";
+  const allSelected = !!count && p.selected.length >= count;
+
   const navigate = (parts: string[]) => {
     setPage(0);
     p.navigate(parts);
   };
+  const rowClick = (e: Entry, ev: React.MouseEvent) => {
+    if (isDestination) {
+      if (e.IsDir) navigate([...p.parts, e.Name]);
+      return;
+    }
+    if (ev.shiftKey) {
+      p.click(e.Name, { shift: true });
+      return;
+    }
+    if (e.IsDir) {
+      if (ev.metaKey || ev.ctrlKey) {
+        p.click(e.Name, { toggle: true });
+        return;
+      }
+      navigate([...p.parts, e.Name]);
+      return;
+    }
+    p.click(e.Name, { toggle: !!(ev.metaKey || ev.ctrlKey) });
+  };
+  const selectOnly = (name: string) => {
+    if (!selected.has(name)) p.select([name]);
+  };
+  const menuFor = (ev: React.MouseEvent, e?: Entry) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    const items: MenuItem[] = [];
+    if (e) {
+      selectOnly(e.Name);
+      if (e.IsDir) items.push({ label: "Abrir pasta", run: () => navigate([...p.parts, e.Name]) });
+      items.push({
+        label: selected.has(e.Name) || e.IsDir ? "Adicionar à seleção" : "Selecionar",
+        run: () => p.select([...new Set([...p.selected, e.Name])]),
+        disabled: p.selected.includes(e.Name),
+      });
+      if (p.selected.includes(e.Name) && p.selected.length > 1) {
+        items.push({
+          label: "Selecionar somente este",
+          run: () => p.select([e.Name]),
+        });
+      }
+      items.push({ label: "", separator: true });
+    }
+    items.push(
+      {
+        label: allSelected ? "Limpar seleção" : "Selecionar todos",
+        run: () => (allSelected ? p.selectNone() : p.selectAll()),
+        disabled: !count,
+      },
+      {
+        label: "Nova pasta…",
+        run: () => setFolder(true),
+        disabled: locked,
+      },
+      { label: "Atualizar", run: p.refresh },
+    );
+    if (copy) {
+      items.splice(2, 0, {
+        label: cloud ? "Baixar para o Mac" : "Enviar para o Google Drive",
+        run: copy,
+        disabled: !canCopy || !p.selected.length,
+      });
+    }
+    setMenu({ x: ev.clientX, y: ev.clientY, items });
+  };
+  const closeMenu = () => setMenu(undefined);
+  const dragStart = (ev: React.DragEvent, e: Entry) => {
+    const names = selected.has(e.Name) ? p.selected : [e.Name];
+    ev.dataTransfer.setData(DRAG_TYPE, JSON.stringify(names));
+    ev.dataTransfer.effectAllowed = "copy";
+  };
+  const hasDrag = (ev: React.DragEvent) => ev.dataTransfer.types.includes(DRAG_TYPE);
+  const dropNames = (ev: React.DragEvent): string[] => {
+    try {
+      const names: unknown = JSON.parse(ev.dataTransfer.getData(DRAG_TYPE));
+      return Array.isArray(names)
+        ? names.filter((n): n is string => typeof n === "string" && !!n).slice(0, 5000)
+        : [];
+    } catch {
+      return [];
+    }
+  };
+  const create = async (name: string) => {
+    await invoke<string>("create_folder", {
+      root: cloud ? null : p.base,
+      drive: cloud ? p.base : null,
+      parts: p.parts,
+      name,
+    });
+    p.refresh();
+    notice?.(`Pasta “${name}” criada.`);
+  };
+  const keyDown = (ev: React.KeyboardEvent) => {
+    const tag = (ev.target as HTMLElement).tagName;
+    if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+    if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "a" && !isDestination) {
+      ev.preventDefault();
+      p.selectAll();
+    } else if (ev.key === "Escape") {
+      p.selectNone();
+    } else if (ev.altKey && ev.key === "ArrowLeft") {
+      ev.preventDefault();
+      p.back();
+    } else if (ev.altKey && ev.key === "ArrowRight") {
+      ev.preventDefault();
+      p.forward();
+    }
+  };
+  const sortHeader = (field: "Name" | "Size" | "ModTime", label: string) => (
+    <button
+      key={field}
+      aria-sort={
+        p.order.field === field ? (p.order.reverse ? "descending" : "ascending") : "none"
+      }
+      onClick={() => {
+        p.sort({ field, reverse: p.order.field === field && !p.order.reverse });
+        setPage(0);
+      }}
+    >
+      {label}
+      {p.order.field === field &&
+        (p.order.reverse ? <ArrowDown size={11} /> : <ArrowUp size={11} />)}
+    </button>
+  );
+
   return (
-    <section className="rs-panel" aria-label={panelLabel}>
+    <section
+      className={
+        "rs-panel" + (dropping && onDrop ? " rs-panel-dropping" : "")
+      }
+      aria-label={panelLabel}
+      onKeyDown={keyDown}
+      onDragOver={(e) => {
+        if (!onDrop || !hasDrag(e)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+        setDropping(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropping(false);
+      }}
+      onDrop={(e) => {
+        if (!onDrop || !hasDrag(e)) return;
+        e.preventDefault();
+        setDropping(false);
+        const names = dropNames(e);
+        if (names.length) onDrop(names);
+      }}
+    >
+      {dropping && onDrop && (
+        <div className="rs-drop-overlay" aria-hidden="true">
+          {dropHint ?? "Solte para copiar para esta pasta"}
+        </div>
+      )}
       <div className="rs-tools">
         {cloud ? <Cloud size={17} /> : <HardDrive size={17} />}
         {cloud ? (
@@ -115,6 +448,35 @@ export function Panel({
             <FolderOpen size={15} />
           </button>
         )}
+        <div className="rs-nav" role="group" aria-label="Navegação de pastas">
+          <button
+            className="rs-icon"
+            aria-label="Voltar à pasta anterior"
+            title="Voltar à pasta anterior (⌥←)"
+            disabled={!p.canBack}
+            onClick={p.back}
+          >
+            <ChevronLeft size={15} />
+          </button>
+          <button
+            className="rs-icon"
+            aria-label="Ir para a próxima pasta"
+            title="Ir para a próxima pasta (⌥→)"
+            disabled={!p.canForward}
+            onClick={p.forward}
+          >
+            <ChevronRight size={15} />
+          </button>
+        </div>
+        <button
+          className="rs-icon"
+          aria-label="Nova pasta"
+          title="Nova pasta"
+          disabled={!p.base || locked}
+          onClick={() => setFolder(true)}
+        >
+          <FolderPlus size={14} />
+        </button>
         <button
           className="rs-icon"
           title="Atualizar pasta"
@@ -179,14 +541,30 @@ export function Panel({
         <>
           <div className="rs-path" title={p.path}>
             <button
+              className="rs-icon"
               onClick={() => navigate(p.parts.slice(0, -1))}
               disabled={!p.parts.length}
               title="Subir um nível"
+              aria-label="Subir um nível"
             >
               <ArrowUp size={14} />
             </button>
-            <button onClick={() => navigate([])}>Raiz</button>
-            <span>{p.parts.length ? " / " + p.parts.join(" / ") : ""}</span>
+            <nav className="rs-crumbs" aria-label="Caminho atual">
+              <button onClick={() => navigate([])} title={p.path}>
+                {rootName}
+              </button>
+              {p.parts.map((part, i) => (
+                <span key={i}>
+                  <span className="rs-crumb-sep">/</span>
+                  <button
+                    aria-current={i === p.parts.length - 1 ? "location" : undefined}
+                    onClick={() => navigate(p.parts.slice(0, i + 1))}
+                  >
+                    {part}
+                  </button>
+                </span>
+              ))}
+            </nav>
             <label>
               <Search size={13} />
               <input
@@ -211,75 +589,89 @@ export function Panel({
                 type="checkbox"
                 aria-label="Selecionar itens desta página"
                 disabled={!rows.length}
-                checked={
-                  !!rows.length && rows.every((e) => selected.has(e.Name))
-                }
+                checked={!!rows.length && rows.every((e) => selected.has(e.Name))}
                 onChange={(e) => {
+                  const next = new Set(p.selected);
                   for (const row of rows) {
-                    if (e.target.checked) selected.add(row.Name);
-                    else selected.delete(row.Name);
+                    if (e.target.checked) next.add(row.Name);
+                    else next.delete(row.Name);
                   }
-                  p.select([...selected]);
+                  p.select([...next]);
                 }}
               />
             )}
-            {(["Name", "Size", "ModTime"] as const).map((field, i) => (
-              <button
-                key={field}
-                onClick={() => {
-                  p.sort({
-                    field,
-                    reverse: p.order.field === field && !p.order.reverse,
-                  });
-                  setPage(0);
-                }}
-              >
-                {["Nome", "Tamanho", "Data"][i]}
-                {p.order.field === field &&
-                  (p.order.reverse ? (
-                    <ArrowDown size={11} />
-                  ) : (
-                    <ArrowUp size={11} />
-                  ))}
-              </button>
-            ))}
+            {sortHeader("Name", "Nome")}
+            {sortHeader("Size", "Tamanho")}
+            {sortHeader("ModTime", "Data")}
           </div>
-          <div className="rs-list">
+          <div
+            className="rs-list"
+            onContextMenu={(ev) => {
+              if (ev.target === ev.currentTarget || (ev.target as HTMLElement).classList.contains("rs-empty")) menuFor(ev);
+            }}
+          >
             {p.error ? (
               <div className="rs-empty" role="alert">
+                <strong>Não foi possível abrir esta pasta</strong>
                 <p>{p.error}</p>
-                <button className="rs-secondary" onClick={p.refresh}>
-                  Tentar de novo
-                </button>
+                <div className="rs-line">
+                  {p.parts.length > 0 && (
+                    <button className="rs-secondary" onClick={() => navigate([])}>
+                      Voltar à raiz
+                    </button>
+                  )}
+                  <button className="rs-secondary" onClick={p.refresh}>
+                    Tentar de novo
+                  </button>
+                </div>
               </div>
             ) : !p.ready ? (
-              <div className="rs-empty">Carregando pasta…</div>
+              <div className="rs-empty" role="status">
+                <span className="rs-spinner" aria-hidden="true" />
+                Carregando pasta…
+              </div>
             ) : !count ? (
               <div className="rs-empty">
-                {p.query ? "Nenhum resultado" : "Pasta vazia"}
+                <strong>{p.query ? "Nenhum resultado" : "Pasta vazia"}</strong>
+                <p>
+                  {p.query
+                    ? `Nada com “${p.query}” nesta pasta.`
+                    : isDestination
+                      ? "Os itens copiados aparecerão aqui após a transferência."
+                      : cloud
+                        ? "Arraste arquivos do Mac para cá ou use Enviar."
+                        : "Arraste arquivos do Drive para cá ou use Baixar."}
+                </p>
+                {!p.query && !locked && (
+                  <button className="rs-secondary" onClick={() => setFolder(true)}>
+                    Criar pasta
+                  </button>
+                )}
               </div>
             ) : (
               rows.map((e) => {
-                const Icon = e.IsDir
-                  ? Folder
-                  : /\.(mov|mp4|mxf|braw|avi|mkv)$/i.test(e.Name)
-                    ? FileVideo
-                    : File;
+                const Icon = e.IsDir ? Folder : isVideo(e.Name) ? FileVideo : File;
+                const chosen = !isDestination && selected.has(e.Name);
                 return (
                   <div
                     key={e.Name}
                     className={
                       "rs-cols rs-item" +
                       (isDestination ? " rs-cols-nosel" : "") +
-                      (!isDestination && selected.has(e.Name) ? " chosen" : "")
+                      (chosen ? " chosen" : "")
                     }
+                    onClick={(ev) => rowClick(e, ev)}
+                    onContextMenu={(ev) => menuFor(ev, e)}
+                    draggable={!!onDrop}
+                    onDragStart={(ev) => dragStart(ev, e)}
                   >
                     {!isDestination && (
                       <input
                         aria-label={"Selecionar " + e.Name}
                         type="checkbox"
-                        checked={selected.has(e.Name)}
-                        onChange={() => toggle(e.Name)}
+                        checked={chosen}
+                        onChange={() => p.click(e.Name, {})}
+                        onClick={(ev) => ev.stopPropagation()}
                       />
                     )}
                     {isDestination && !e.IsDir ? (
@@ -290,29 +682,23 @@ export function Panel({
                     ) : (
                       <button
                         title={e.Name}
-                        onClick={() =>
-                          e.IsDir
-                            ? navigate([...p.parts, e.Name])
-                            : toggle(e.Name)
-                        }
+                        tabIndex={0}
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          rowClick(e, ev);
+                        }}
                       >
                         <Icon
                           size={16}
-                          className={
-                            e.IsDir ? "text-lime-400" : "text-zinc-400"
-                          }
+                          className={e.IsDir ? "text-lime-400" : "text-zinc-400"}
                         />
                         <span>{e.Name}</span>
                         {e.IsDir && <ChevronRight size={12} />}
                       </button>
                     )}
+                    <span>{e.IsDir || e.Size < 0 ? "—" : formatBytes(e.Size)}</span>
                     <span>
-                      {e.IsDir || e.Size < 0 ? "—" : formatBytes(e.Size)}
-                    </span>
-                    <span>
-                      {e.ModTime
-                        ? new Date(e.ModTime).toLocaleDateString("pt-BR")
-                        : "—"}
+                      {e.ModTime ? new Date(e.ModTime).toLocaleDateString("pt-BR") : "—"}
                     </span>
                   </div>
                 );
@@ -320,13 +706,25 @@ export function Panel({
             )}
           </div>
           <footer>
-            {count} {count === 1 ? "item" : "itens"}
-            {isDestination
-              ? " · Pasta de destino"
-              : ` · ${selected.size} selecionado(s)`}
+            <span>
+              {count} {count === 1 ? "item" : "itens"}
+              {isDestination
+                ? " · Pasta de destino"
+                : p.selected.length
+                  ? ` · ${p.selected.length} selecionado${p.selected.length === 1 ? "" : "s"}${
+                      selectedSize ? " · " + formatBytes(selectedSize) : ""
+                    }`
+                  : " · nada selecionado"}
+            </span>
+            {!isDestination && !!p.selected.length && (
+              <button className="rs-link" onClick={p.selectNone}>
+                Limpar
+              </button>
+            )}
             {max > 0 && (
-              <>
+              <span className="rs-pager">
                 <button
+                  aria-label="Página anterior"
                   disabled={!current}
                   onClick={() => setPage(current - 1)}
                 >
@@ -334,18 +732,29 @@ export function Panel({
                 </button>
                 {current + 1}/{max + 1}
                 <button
+                  aria-label="Próxima página"
                   disabled={current === max}
                   onClick={() => setPage(current + 1)}
                 >
                   ›
                 </button>
-              </>
-            )}
-            {!isDestination && !!selected.size && (
-              <button onClick={() => p.select([])}>Limpar</button>
+              </span>
             )}
           </footer>
         </>
+      )}
+      {menu && (
+        <ContextMenu x={menu.x} y={menu.y} items={menu.items} close={closeMenu} />
+      )}
+      {folder && (
+        <NewFolder
+          title={
+            p.path +
+            (cloud ? " · Google Drive" : " · Mac")
+          }
+          create={create}
+          close={() => setFolder(false)}
+        />
       )}
     </section>
   );

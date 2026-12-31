@@ -44,7 +44,7 @@ export function App() {
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <Sidebar />
         <div className="flex flex-1 flex-col overflow-hidden">
-          {native && (
+          {native && import.meta.env.DEV && (
             <button
               className="bg-lime-400 py-1 font-semibold text-black"
               onClick={changeMode}
