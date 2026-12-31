@@ -407,13 +407,13 @@ export function Performance({
               checked={t.resume}
               onChange={(e) => tune({ resume: e.target.checked })}
             />
-            Priorizar retomada por byte em transferências individuais
+            Priorizar retomada por byte (Legado ou Rust experimental)
           </label>
           <p>
             {t.resume
               ? "No motor nativo Rust, arquivos grandes avulsos no Drive mantêm retomada por mapa de intervalos mesmo em múltiplos fluxos e verificam SHA-256/MD5 antes de publicar."
               : "O download paralelo recomeça do início após cancelamento. Parciais de sessões anteriores permanecem no disco."}{" "}
-            O envio retomável em pipeline usa double-buffering com cálculo de SHA-256 na primeira passagem e recuperação automática de sessões 308/410.
+            Automático, Puro e Otimizado usam rclone sem retomada própria por byte; selecione Legado ou Rust experimental para arquivos elegíveis. No Rust experimental, o envio retomável em pipeline usa double-buffering com cálculo de SHA-256 na primeira passagem e recuperação automática de sessões 308/410.
           </p>
           <div className="rs-perf-grid">
             <div>

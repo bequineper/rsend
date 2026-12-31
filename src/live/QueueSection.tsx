@@ -414,7 +414,7 @@ export function QueueConfirmModal({
         )}
         <p>
           {mode === "reprocess"
-            ? "Com a retomada ativa, arquivos avulsos a partir de 64 MiB podem continuar do último byte salvo. O envio precisa de banda livre e de uma sessão válida no Google. O download precisa do MD5 no Drive e do parcial no Mac. Nos demais casos, o rclone compara arquivos com --checksum e --immutable."
+            ? "A retomada por byte depende do motor: Legado ou Rust experimental para arquivos elegíveis. Automático, Puro e Otimizado reprocessam via rclone; --checksum --immutable protegem os destinos."
             : `Execução sequencial de ${queuedItems.length} lote(s). ${
                 pauseAfterBatch
                   ? "A fila pausará após cada lote."
