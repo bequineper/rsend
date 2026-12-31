@@ -48,8 +48,10 @@ def checked_run(args, budget):
                 out, _ = proc.communicate(timeout=0.5)
                 break
             except subprocess.TimeoutExpired:
-                if budget.used() >= CAP or time.monotonic() - started > 1800:
-                    raise RuntimeError("traffic threshold or timeout")
+                if budget.used() >= CAP:
+                    raise RuntimeError("traffic threshold reached")
+                if time.monotonic() - started > 1800:
+                    raise RuntimeError("command timeout")
         if budget.used() >= CAP:
             raise RuntimeError("traffic threshold reached")
         if proc.returncode:
@@ -112,6 +114,7 @@ def main():
             os.fsync(journal.fileno())
             print(json.dumps(item, sort_keys=True), flush=True)
         record({"event": "created", "sandbox": sandbox, "size": SIZE, "cap": CAP})
+        budget = None
         try:
             version = subprocess.check_output([rclone, "version"], text=True, timeout=10).splitlines()[0]
             record({"event": "environment", "rcloneVersion": version, "architecture": os.uname().machine, "osRelease": os.uname().release, "benchmarkBinarySha256": sha256(BINARY)})
@@ -176,7 +179,13 @@ def main():
                 raise RuntimeError("direct terminal integrity mismatch")
             record({"event": "complete", "linkBytes": budget.used()})
         except Exception as exc:
-            record({"event": "aborted", "reason": str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__})
+            observed = None
+            if budget is not None:
+                try:
+                    observed = budget.used()
+                except Exception:
+                    pass
+            record({"event": "aborted", "reason": str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__, "linkBytes": observed})
             raise
 
 if __name__ == "__main__":
