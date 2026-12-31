@@ -38,9 +38,6 @@ impl Tuning {
     pub(super) fn resume(&self) -> bool {
         self.resume
     }
-    pub(super) fn buffer(&self) -> u16 {
-        self.buffer
-    }
     pub(super) fn mode(&self) -> resource::PerformanceMode {
         self.mode.unwrap_or(resource::PerformanceMode::Automatic)
     }

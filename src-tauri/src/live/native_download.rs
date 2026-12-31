@@ -74,6 +74,9 @@ impl ByteRange {
     pub fn len(&self) -> u64 {
         self.end.saturating_sub(self.start)
     }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 }
 
 /// Conjunto normalizado e não-sobreposto de intervalos já baixados e gravados em disco.
@@ -151,7 +154,6 @@ struct Scheduler {
     completed: IntervalSet,
     next_id: u64,
     total_size: u64,
-    chunk_bytes: u64,
     observed_etag: Option<String>,
     fallback_single_stream: bool,
 }
@@ -174,7 +176,6 @@ impl Scheduler {
             completed,
             next_id: 1,
             total_size,
-            chunk_bytes: step,
             observed_etag: None,
             fallback_single_stream: false,
         }
@@ -216,7 +217,7 @@ impl Scheduler {
             }
             // Alinha ponto de corte para 256 KiB
             let raw_mid = cur + rem / 2;
-            let aligned_mid = ((raw_mid + KIB_256 - 1) / KIB_256) * KIB_256;
+            let aligned_mid = raw_mid.div_ceil(KIB_256) * KIB_256;
             if aligned_mid <= cur || aligned_mid >= end {
                 return None;
             }
@@ -396,6 +397,7 @@ where
 
     let file = OpenOptions::new()
         .create(true)
+        .truncate(false)
         .read(true)
         .write(true)
         .open(&part_path)

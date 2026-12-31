@@ -27,7 +27,7 @@ use tokio::sync::oneshot;
 
 type BoxBody = http_body_util::combinators::BoxBody<Bytes, std::io::Error>;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct FaultPlan {
     /// Injeta respostas 429 nas primeiras N requisições (0 = desligado).
     pub inject_429_count: u64,
@@ -45,21 +45,6 @@ pub struct FaultPlan {
     pub mutate_remote_after_first_get: bool,
     /// Devolve Content-Range malformado/inválido para testar validação RFC 9110.
     pub invalid_content_range: bool,
-}
-
-impl Default for FaultPlan {
-    fn default() -> Self {
-        Self {
-            inject_429_count: 0,
-            inject_503_count: 0,
-            ignore_range_with_200: false,
-            drop_connection_once: false,
-            expire_upload_session_once: false,
-            partial_upload_ack_once: false,
-            mutate_remote_after_first_get: false,
-            invalid_content_range: false,
-        }
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -614,20 +599,20 @@ async fn handle_request(
         let mut payload = Vec::new();
         while let Some(frame_res) = body.frame().await {
             let frame = frame_res?;
-            if let Ok(data) = frame.into_data() {
-                if !data.is_empty() {
-                    if state.profile.per_stream_bps > 0 {
-                        let d = Duration::from_secs_f64(
-                            data.len() as f64 / state.profile.per_stream_bps as f64,
-                        );
-                        tokio::time::sleep(d).await;
-                    }
-                    state.shaper.pace(data.len()).await;
-                    state
-                        .total_bytes_uploaded
-                        .fetch_add(data.len() as u64, Ordering::Relaxed);
-                    payload.extend_from_slice(&data);
+            if let Ok(data) = frame.into_data()
+                && !data.is_empty()
+            {
+                if state.profile.per_stream_bps > 0 {
+                    let d = Duration::from_secs_f64(
+                        data.len() as f64 / state.profile.per_stream_bps as f64,
+                    );
+                    tokio::time::sleep(d).await;
                 }
+                state.shaper.pace(data.len()).await;
+                state
+                    .total_bytes_uploaded
+                    .fetch_add(data.len() as u64, Ordering::Relaxed);
+                payload.extend_from_slice(&data);
             }
         }
 

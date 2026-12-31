@@ -168,14 +168,13 @@ where
         && saved.source_size == total_size
         && saved.source_mtime_secs == mtime_secs
         && saved.remote_name == spec.remote_name
+        && let Ok(ProbeResult::Offset(off)) =
+            probe_session(client, &saved.session_uri, spec.bearer_token.as_deref(), total_size)
+                .await
     {
-        if let Ok(ProbeResult::Offset(off)) =
-            probe_session(client, &saved.session_uri, spec.bearer_token.as_deref(), total_size).await
-        {
-            session_uri = Some(saved.session_uri);
-            acked_offset = off.min(total_size);
-            resumed_bytes = acked_offset;
-        }
+        session_uri = Some(saved.session_uri);
+        acked_offset = off.min(total_size);
+        resumed_bytes = acked_offset;
     }
 
     metrics.set_resumed_bytes(resumed_bytes);
@@ -236,7 +235,8 @@ where
 
     // Pré-leitura assíncrona (double-buffering):
     // Enquanto o consumer envia `current_buf`, `prefetch_task` já lê o próximo chunk do SSD!
-    let mut prefetch_task: Option<tokio::task::JoinHandle<Result<(u64, Vec<u8>), String>>> = None;
+    type PrefetchHandle = tokio::task::JoinHandle<Result<(u64, Vec<u8>), String>>;
+    let mut prefetch_task: Option<PrefetchHandle> = None;
 
     while acked_offset < total_size {
         if cancel.load(Ordering::Relaxed) {

@@ -124,8 +124,8 @@ impl AdaptiveConfig {
             min_chunk_bytes: min_chunk,
             max_chunk_bytes: max_chunk.max(min_chunk),
             initial_chunk_bytes: init_chunk.clamp(min_chunk, max_chunk.max(min_chunk)),
-            probe_window: Duration::from_secs(3),
-            hold_cooldown: Duration::from_secs(8),
+            probe_window: Duration::from_millis(1200),
+            hold_cooldown: Duration::from_secs(6),
             recovery_cooldown: Duration::from_secs(12),
             min_gain_ratio: 0.04,
         }
@@ -437,8 +437,9 @@ impl AdaptiveController {
         self.previous_concurrency = self.current_concurrency;
         self.probe_goodput_sum = 0.0;
         self.probe_goodput_samples = 0;
-        let step = if self.current_concurrency < 4 {
-            2
+        let step = if self.rejected_probes == 0 && self.current_concurrency >= 4 {
+            // Rampa inicial ágil (estilo slow-start) antes da primeira saturação
+            4
         } else if self.current_concurrency < 12 {
             2
         } else {
@@ -656,7 +657,7 @@ mod tests {
             },
             t0 + Duration::from_secs(1),
         );
-        // Fim do warmup -> dispara sonda para 6 workers
+        // Fim do warmup -> dispara sonda slow-start para 8 workers
         let d1 = ctrl.observe_at(
             Observation {
                 dt: Duration::from_secs(2),
@@ -670,15 +671,15 @@ mod tests {
             },
             t0 + Duration::from_secs(3),
         );
-        assert_eq!(d1.target_concurrency, 6);
+        assert_eq!(d1.target_concurrency, 8);
         assert_eq!(d1.phase, ControllerPhase::Probing);
 
-        // Sonda de 6 workers entrega 30 MB/s (+50% de ganho!) -> aceita e sonda 8
+        // Sonda de 8 workers entrega 30 MB/s (+50% de ganho!) -> aceita e sonda 12
         ctrl.observe_at(
             Observation {
                 dt: Duration::from_secs(1),
                 goodput_bps: 30_000_000.0,
-                active_workers: 6,
+                active_workers: 8,
                 sample_ttfb_ms: Some(42.0),
                 rate_limit_hits: 0,
                 transient_errors: 0,
@@ -691,7 +692,7 @@ mod tests {
             Observation {
                 dt: Duration::from_secs(2),
                 goodput_bps: 30_000_000.0,
-                active_workers: 6,
+                active_workers: 8,
                 sample_ttfb_ms: Some(42.0),
                 rate_limit_hits: 0,
                 transient_errors: 0,
@@ -700,14 +701,14 @@ mod tests {
             },
             t0 + Duration::from_secs(6),
         );
-        assert_eq!(d2.target_concurrency, 8);
+        assert_eq!(d2.target_concurrency, 12);
 
-        // Sonda de 8 workers não melhora (continua ~29.5 MB/s) -> reverte para 6 e marca saturado!
+        // Sonda de 12 workers não melhora (continua ~29.5 MB/s) -> reverte para 8 e marca saturado!
         let d3 = ctrl.observe_at(
             Observation {
                 dt: Duration::from_secs(3),
                 goodput_bps: 29_500_000.0,
-                active_workers: 8,
+                active_workers: 12,
                 sample_ttfb_ms: Some(48.0),
                 rate_limit_hits: 0,
                 transient_errors: 0,
@@ -716,7 +717,7 @@ mod tests {
             },
             t0 + Duration::from_secs(9),
         );
-        assert_eq!(d3.target_concurrency, 6);
+        assert_eq!(d3.target_concurrency, 8);
         assert!(d3.saturated);
         assert_eq!(d3.phase, ControllerPhase::Holding);
     }

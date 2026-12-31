@@ -36,6 +36,7 @@ pub struct RcloneOptimizedFlags {
 }
 
 impl RcloneOptimizedFlags {
+    #[allow(clippy::too_many_arguments)]
     pub fn build(
         upload: bool,
         mode: PerformanceMode,

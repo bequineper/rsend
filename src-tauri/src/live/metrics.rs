@@ -270,7 +270,7 @@ pub fn median_bps(samples: &VecDeque<SpeedSample>) -> f64 {
     }
     vals.sort_by(|a, b| a.total_cmp(b));
     let mid = vals.len() / 2;
-    if vals.len() % 2 == 0 {
+    if vals.len().is_multiple_of(2) {
         (vals[mid - 1] + vals[mid]) / 2.0
     } else {
         vals[mid]
