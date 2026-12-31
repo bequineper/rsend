@@ -23,3 +23,6 @@ A etapa inicial é de uso único: o marcador `stage1-started` impede nova execu�
 
 ## Baseline de download
 A documentação do rclone descreve cutoff padrão de 256 MiB e 4 streams para destinos capazes, incluindo disco local, com escrita direta em offsets: https://rclone.org/docs/#multi-thread-cutoff-sizesuffix e https://rclone.org/docs/#multi-thread-streams-int. Assim, 500 MB para disco local pode usar multithread mesmo sem flags de tuning. Isso não demonstra a causa dos 183 vs 67 Mbps: versão, configuração, rede e tempo de verificação devem ser medidos. O Rust também usa Range e verifica o arquivo após o download; compare tempo de transferência e verifyMs sem interpretar uma rodada como causalidade.
+
+## Upload em blocos
+A documentação do rclone fixa os padrões atuais de cutoff e chunk de upload em 8 MiB; chunks maiores podem aumentar o throughput, mas cada bloco é mantido em memória por transferência. Isso não explica por si só a diferença no download. Fonte: https://rclone.org/drive/#drive-chunk-size
