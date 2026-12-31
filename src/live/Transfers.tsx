@@ -281,6 +281,11 @@ export function Transfers({
   }, [history]);
   const queueLive = queue.items.filter((i) => i.status === "queued" || i.status === "running");
   const queueTotal = queueLive.length + (job?.active && !queue.queueActiveId ? 1 : 0);
+  const batches = queue.items.filter((i) => i.status !== "interrupted");
+  const batchesDone = batches.filter(
+    (i) => i.status === "done" || i.status === "failed" || i.status === "canceled",
+  ).length;
+  const globalPct = batches.length ? Math.round((100 * batchesDone) / batches.length) : 0;
   const locked = queue.locked;
   const empty = !job && !queue.items.length && !history.length;
 
@@ -314,15 +319,25 @@ export function Transfers({
           )}
           {!!queueTotal && (
             <div className="rs-card rs-global" aria-label="Resumo da fila">
-              <span>
-                {queueLive.filter((i) => i.status === "running").length || job?.active
-                  ? "Transferindo lote"
-                  : "Fila"}
-              </span>
-              <strong>
-                {queueLive.length} lote(s) na fila
-                {queue.pauseAfterBatch ? " · pausa entre lotes" : ""}
-              </strong>
+              <div>
+                <span>
+                  {queueLive.some((i) => i.status === "running") || job?.active
+                    ? "Transferindo lote"
+                    : "Fila"}
+                </span>
+                <strong>
+                  {queueLive.length} lote(s) na fila
+                  {queue.pauseAfterBatch ? " · pausa entre lotes" : ""}
+                </strong>
+              </div>
+              {batches.length > 0 && (
+                <div className="rs-global-progress">
+                  <progress aria-label="Progresso da fila" value={globalPct} max={100} />
+                  <small>
+                    {batchesDone} de {batches.length} lotes · {globalPct}%
+                  </small>
+                </div>
+              )}
             </div>
           )}
         </div>

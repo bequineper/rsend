@@ -1005,6 +1005,25 @@
   align-items: center;
   justify-content: space-between;
   padding: 14px 18px;
+  gap: 14px;
+}
+.rs-global > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.rs-global-progress {
+  min-width: 140px;
+  flex: 1;
+  align-items: flex-end;
+}
+.rs-global-progress progress {
+  width: 100%;
+}
+.rs-global-progress small {
+  color: #9d9fa9;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 .rs-global strong {
   color: var(--lime);
