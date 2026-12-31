@@ -9,6 +9,7 @@ pub struct SystemInfo {
     pub os: String,
     pub arch: String,
     pub demo_mode: bool,
+    pub is_dev: bool,
     pub backend_status: String,
     pub timestamp_ms: u128,
 }
@@ -26,6 +27,7 @@ pub fn get_system_info() -> SystemInfo {
         os: std::env::consts::OS.to_string(),
         arch: std::env::consts::ARCH.to_string(),
         demo_mode: false,
+        is_dev: cfg!(debug_assertions),
         backend_status: "online".to_string(),
         timestamp_ms,
     }

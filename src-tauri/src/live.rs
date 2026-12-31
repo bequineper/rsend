@@ -33,7 +33,7 @@ type Result<T> = std::result::Result<T, String>;
 const BAD: &str = "Caminho inválido ou link simbólico. Escolha outra pasta.";
 const CANCEL: &str = "Cópia interrompida. Arquivos já copiados permanecem no destino.";
 const BUSY: &str = "Já existe uma cópia em andamento.";
-const MISSING: &str = "rclone não encontrado. Instale o rclone no Mac e tente novamente.";
+const MISSING: &str = "Motor de transferência indisponível neste pacote. Reinstale o RSend e tente novamente.";
 
 #[derive(Clone, Default)]
 pub struct Engine(Arc<Mutex<Data>>);
@@ -141,27 +141,61 @@ fn failure(raw: &str) -> String {
     } else if msg.contains("invalid_grant")
         || msg.contains("refresh token")
         || msg.contains("oauth")
+        || msg.contains("token expired")
     {
-        "A autorização expirou. Reconecte o Drive no rclone."
-    } else if msg.contains("no space left") || msg.contains("storagequota") {
-        "Espaço insuficiente no destino."
-    } else if msg.contains("ratelimit") || msg.contains("429") {
-        "O Google limitou as requisições. Aguarde e reduza o paralelismo."
+        "A autorização expirou. Abra Contas e clique em Reconectar."
+    } else if msg.contains("storagequota")
+        || (msg.contains("quotaexceeded")
+            && !msg.contains("rate")
+            && !msg.contains("download"))
+    {
+        "Armazenamento do Google Drive cheio. Libere espaço na conta e tente novamente."
+    } else if msg.contains("no space left")
+        || msg.contains("disk full")
+        || msg.contains("enospc")
+    {
+        "Espaço insuficiente no disco de destino. Libere espaço e tente novamente."
+    } else if msg.contains("no such device")
+        || msg.contains("device not configured")
+        || msg.contains("input/output error")
+        || msg.contains("stale file handle")
+        || msg.contains("read-only file system")
+    {
+        "Disco ou pasta indisponível. Se for um SSD externo, confira se ele continua conectado."
+    } else if msg.contains("ratelimit")
+        || msg.contains("429")
+        || msg.contains("userratelimitexceeded")
+        || msg.contains("downloadquotaexceeded")
+    {
+        "O Google limitou temporariamente as requisições. Aguarde alguns minutos e tente novamente."
     } else if msg.contains("permission")
         || msg.contains("403")
         || msg.contains("operation not permitted")
+        || msg.contains("access denied")
     {
-        "Acesso negado. Confira as permissões do Drive e do macOS."
+        "Acesso negado. Confira as permissões da conta Google e do sistema."
     } else if msg.contains("password") || msg.contains("encrypted") {
-        "O rclone não conseguiu desbloquear a configuração."
+        "A configuração local está protegida por senha e não pôde ser aberta."
     } else if msg.contains("unknown flag") {
-        "Atualize o rclone no Mac e tente novamente."
-    } else if msg.contains("not found") || msg.contains("doesn't exist") {
-        "Pasta ou arquivo indisponível. Atualize a lista e confira a conexão."
-    } else if msg.contains("timeout") || msg.contains("dial tcp") {
-        "Falha de conexão. Confira a rede e tente novamente."
+        "Versão incompatível do motor de transferência. Reinstale o RSend."
+    } else if msg.contains("not found")
+        || msg.contains("doesn't exist")
+        || msg.contains("no such file")
+    {
+        "Pasta ou arquivo indisponível. Atualize a lista e confira se o item ainda existe."
+    } else if msg.contains("timeout")
+        || msg.contains("dial tcp")
+        || msg.contains("no such host")
+        || msg.contains("network is unreachable")
+        || msg.contains("connection reset")
+        || msg.contains("connection refused")
+        || msg.contains("tls handshake")
+        || msg.contains("broken pipe")
+        || msg.contains("temporary failure in name resolution")
+    {
+        "Sem conexão com a internet ou falha de rede. Confira sua conexão e tente novamente."
     } else {
-        "O rclone não concluiu a operação. Confira a conexão, a conta e as permissões."
+        "Não foi possível concluir a operação. Confira a conexão, a conta e as permissões."
     };
     note.into()
 }
@@ -193,30 +227,48 @@ mod pure_command_tests {
     }
 }
 
+fn resolve_rclone_binary(exe: Option<&Path>, fallbacks: &[&str]) -> Option<PathBuf> {
+    let sidecar_name = if cfg!(target_os = "windows") {
+        "rclone.exe"
+    } else {
+        "rclone"
+    };
+    let bundled = exe.and_then(|path| {
+        let parent = path.parent()?;
+        // Em bundles macOS (.app/Contents/MacOS/<qualquer-nome>) ou Windows, prioriza o sidecar adjacente.
+        let in_bundle = parent.ends_with("Contents/MacOS") || cfg!(target_os = "windows");
+        if !in_bundle {
+            return None;
+        }
+        let candidate = parent.join(sidecar_name);
+        candidate.is_file().then_some(candidate)
+    });
+    bundled.or_else(|| {
+        fallbacks
+            .iter()
+            .find(|p| Path::new(p).is_file())
+            .map(PathBuf::from)
+    })
+}
+
 impl Tool {
+    fn binary(&self) -> Result<PathBuf> {
+        let exe = std::env::current_exe().ok();
+        resolve_rclone_binary(
+            exe.as_deref(),
+            &[
+                "/opt/homebrew/bin/rclone",
+                "/usr/local/bin/rclone",
+                "/usr/bin/rclone",
+            ],
+        )
+        .ok_or_else(|| MISSING.into())
+    }
     fn command(&self, verb: &str) -> Result<Command> {
         self.command_with_defaults(verb, false)
     }
     fn command_with_defaults(&self, verb: &str, pure: bool) -> Result<Command> {
-        let bundled = std::env::current_exe()
-            .ok()
-            .filter(|path| {
-                path.ends_with("Contents/MacOS/rsend") || path.ends_with("Contents/MacOS/RSend")
-            })
-            .map(|path| path.with_file_name("rclone"))
-            .filter(|path| path.is_file());
-        let binary = bundled
-            .or_else(|| {
-                [
-                    "/opt/homebrew/bin/rclone",
-                    "/usr/local/bin/rclone",
-                    "/usr/bin/rclone",
-                ]
-                .into_iter()
-                .find(|p| Path::new(p).is_file())
-                .map(PathBuf::from)
-            })
-            .ok_or(MISSING)?;
+        let binary = self.binary()?;
         let mut c = Command::new(binary);
         // Evita que flags globais do terminal alterem a operação de cópia.
         for (k, _) in std::env::vars_os() {
@@ -254,6 +306,15 @@ impl Tool {
     }
     /// Executa o rclone e devolve (sucesso, stdout, stderr amigável).
     fn run_query(&self, verb: &str, args: &[&str], engine: Option<&Engine>) -> Result<(bool, Vec<u8>, String)> {
+        self.run_query_with_timeout(verb, args, engine, Duration::from_secs(90))
+    }
+    fn run_query_with_timeout(
+        &self,
+        verb: &str,
+        args: &[&str],
+        engine: Option<&Engine>,
+        timeout: Duration,
+    ) -> Result<(bool, Vec<u8>, String)> {
         let mut child = self
             .command(verb)?
             .arg("--retries=1")
@@ -279,7 +340,7 @@ impl Tool {
             if let Ok(Some(status)) = child.try_wait() {
                 break status;
             }
-            if start.elapsed() > Duration::from_secs(90)
+            if start.elapsed() > timeout
                 || engine.is_some_and(|e| e.check().is_err())
             {
                 let _ = child.kill();
@@ -406,17 +467,22 @@ fn safe_target(path: &Path, engine: &Engine) -> Result<()> {
 }
 #[tauri::command]
 pub async fn setup_rclone(engine: State<'_, Engine>) -> Result<Setup> {
-    let tool = Tool::default();
-    let v = tool.query("version", &[], None)?;
-    Ok(Setup {
-        version: String::from_utf8_lossy(&v)
-            .lines()
-            .next()
-            .unwrap_or("rclone")
-            .into(),
-        drives: tool.drives()?,
-        root: engine.lock().root.clone(),
+    let root = engine.lock().root.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let tool = Tool::default();
+        let v = tool.query("version", &[], None)?;
+        Ok(Setup {
+            version: String::from_utf8_lossy(&v)
+                .lines()
+                .next()
+                .unwrap_or("rclone")
+                .into(),
+            drives: tool.drives()?,
+            root,
+        })
     })
+    .await
+    .map_err(|_| "Falha ao inicializar o motor de transferência.".to_owned())?
 }
 #[tauri::command]
 pub async fn select_folder(app: AppHandle, engine: State<'_, Engine>) -> Result<Option<PathBuf>> {
@@ -450,17 +516,27 @@ pub async fn list_entries(
     drive: Option<String>,
     parts: Vec<String>,
 ) -> Result<Vec<Entry>> {
-    let tool = Tool::default();
-    let path = if let Some(name) = drive {
-        tool.remote(&name, &parts)?
-    } else {
-        let authorized = engine.lock().root.clone().ok_or(BAD)?;
-        if Some(&authorized) != root.as_ref() {
+    let authorized = if drive.is_none() {
+        let auth = engine.lock().root.clone().ok_or(BAD)?;
+        if Some(&auth) != root.as_ref() {
             return Err(BAD.into());
         }
-        local(&authorized, &parts)?.to_str().ok_or(BAD)?.into()
+        Some(auth)
+    } else {
+        None
     };
-    tool.list(&path, None)
+    tauri::async_runtime::spawn_blocking(move || {
+        let tool = Tool::default();
+        let path = if let Some(name) = drive {
+            tool.remote(&name, &parts)?
+        } else {
+            let auth = authorized.as_ref().ok_or(BAD)?;
+            local(auth, &parts)?.to_str().ok_or(BAD)?.into()
+        };
+        tool.list(&path, None)
+    })
+    .await
+    .map_err(|_| "Falha ao listar a pasta.".to_owned())?
 }
 
 const EXISTS: &str = "Já existe um item com esse nome.";
@@ -528,18 +604,25 @@ pub async fn create_folder(
     parts: Vec<String>,
     name: String,
 ) -> Result<String> {
-    let tool = Tool::default();
     if let Some(drive) = drive {
-        return create_remote_folder(&tool, &drive, &parts, &name);
+        return tauri::async_runtime::spawn_blocking(move || {
+            create_remote_folder(&Tool::default(), &drive, &parts, &name)
+        })
+        .await
+        .map_err(|_| "Falha ao criar a pasta no Drive.".to_owned())?;
     }
     let authorized = engine.lock().root.clone().ok_or(BAD)?;
     if Some(&authorized) != root.as_ref() {
         return Err(BAD.into());
     }
-    create_local_folder(&authorized, &parts, &name)?
-        .to_str()
-        .map(str::to_owned)
-        .ok_or_else(|| BAD.into())
+    tauri::async_runtime::spawn_blocking(move || {
+        create_local_folder(&authorized, &parts, &name)?
+            .to_str()
+            .map(str::to_owned)
+            .ok_or_else(|| BAD.into())
+    })
+    .await
+    .map_err(|_| "Falha ao criar a pasta local.".to_owned())?
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -604,12 +687,42 @@ fn account_info(tool: &Tool, drive: &str) -> Result<AccountInfo> {
         return Err("Selecione uma conexão Google Drive configurada no rclone.".into());
     }
     let target = format!("{drive}:");
-    let (ok, out, err) = tool.run_query("about", &["--json", &target], None)?;
+    let about = tool.run_query_with_timeout(
+        "about",
+        &["--json", "--contimeout=8s", "--timeout=12s", &target],
+        None,
+        Duration::from_secs(15),
+    );
+    let (ok, out, err) = match about {
+        Ok(res) => res,
+        Err(msg) => {
+            return Ok(AccountInfo {
+                drive: drive.to_owned(),
+                email: None,
+                display_name: None,
+                total_bytes: None,
+                used_bytes: None,
+                free_bytes: None,
+                status: "unavailable".into(),
+                message: Some(msg),
+            });
+        }
+    };
     let (total_bytes, used_bytes, free_bytes) = if ok { parse_about(&out) } else { (None, None, None) };
     let (status, message) = account_status(ok, &err);
-    let (email, display_name) = match tool.run_query("config", &["userinfo", &target], None) {
-        Ok((true, out, _)) => parse_userinfo(&String::from_utf8_lossy(&out)),
-        _ => (None, None),
+    // Evita segunda chamada bloqueante quando a conta já falhou por expiração ou rede.
+    let (email, display_name) = if ok {
+        match tool.run_query_with_timeout(
+            "config",
+            &["userinfo", "--contimeout=6s", "--timeout=10s", &target],
+            None,
+            Duration::from_secs(10),
+        ) {
+            Ok((true, out, _)) => parse_userinfo(&String::from_utf8_lossy(&out)),
+            _ => (None, None),
+        }
+    } else {
+        (None, None)
     };
     Ok(AccountInfo {
         drive: drive.to_owned(),
@@ -625,7 +738,9 @@ fn account_info(tool: &Tool, drive: &str) -> Result<AccountInfo> {
 
 #[tauri::command]
 pub async fn drive_account_info(drive: String) -> Result<AccountInfo> {
-    account_info(&Tool::default(), &drive)
+    tauri::async_runtime::spawn_blocking(move || account_info(&Tool::default(), &drive))
+        .await
+        .map_err(|_| "Não foi possível verificar esta conta. Tente novamente.".to_owned())?
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -652,6 +767,115 @@ fn parse_df(raw: &str) -> Vec<(String, u64, u64)> {
         rows.push((cols[5..].join(" "), total.saturating_mul(1024), free.saturating_mul(1024)));
     }
     rows
+}
+
+/// Ignora volumes internos auxiliares, de recuperação ou de sistema (ex.: Recovery, Preboot, VM).
+fn is_ignored_volume_name(name: &str) -> bool {
+    let trimmed = name.trim();
+    if trimmed.is_empty() || trimmed.starts_with('.') {
+        return true;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("com.apple.") {
+        return true;
+    }
+    matches!(
+        lower.as_str(),
+        "recovery"
+            | "preboot"
+            | "vm"
+            | "update"
+            | "xart"
+            | "iscpreboot"
+            | "hardware"
+            | "basesystem"
+            | "os x base system"
+            | "macos base system"
+            | "macintosh hd"
+            | "macintosh hd - data"
+            | "data"
+            | "system"
+            | "installer"
+            | "simulator"
+    )
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct DiskutilClassification {
+    ignore: bool,
+    external: Option<bool>,
+}
+
+/// Interpreta a saída de `diskutil info <path>` no macOS para filtrar volumes auxiliares internos.
+#[cfg(any(target_os = "macos", test))]
+fn parse_diskutil_info(raw: &str) -> DiskutilClassification {
+    let mut out = DiskutilClassification::default();
+    for line in raw.lines() {
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        let key = key.trim().to_ascii_lowercase();
+        let value = value.trim();
+        let val_lower = value.to_ascii_lowercase();
+        match key.as_str() {
+            "mount point" => {
+                if value == "/" || val_lower.starts_with("/system/volumes/") {
+                    out.ignore = true;
+                }
+            }
+            "apfs volume role" | "volume role" => {
+                if matches!(
+                    val_lower.as_str(),
+                    "recovery"
+                        | "preboot"
+                        | "vm"
+                        | "system"
+                        | "update"
+                        | "xart"
+                        | "hardware"
+                        | "installer"
+                        | "data"
+                ) {
+                    out.ignore = true;
+                }
+            }
+            "device location" => {
+                if val_lower.contains("external") {
+                    out.external = Some(true);
+                } else if val_lower.contains("internal") {
+                    out.external = Some(false);
+                }
+            }
+            "internal" => {
+                if val_lower == "no" {
+                    out.external = Some(true);
+                } else if val_lower == "yes" && out.external.is_none() {
+                    out.external = Some(false);
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+#[cfg(target_os = "macos")]
+fn classify_macos_volume(path: &Path) -> DiskutilClassification {
+    let Some(out) = Command::new("/usr/sbin/diskutil")
+        .arg("info")
+        .arg(path)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+    else {
+        return DiskutilClassification::default();
+    };
+    parse_diskutil_info(&String::from_utf8_lossy(&out.stdout))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn classify_macos_volume(_path: &Path) -> DiskutilClassification {
+    DiskutilClassification::default()
 }
 
 fn mount_points() -> Vec<PathBuf> {
@@ -693,6 +917,21 @@ fn volumes_for(points: Vec<PathBuf>) -> Vec<Volume> {
     let mut out = Vec::new();
     for path in points {
         let Some(name) = volume_name(&path) else { continue };
+        let is_root = path == Path::new("/");
+        if !is_root && is_ignored_volume_name(&name) {
+            continue;
+        }
+        let classification = if is_root {
+            DiskutilClassification {
+                ignore: false,
+                external: Some(false),
+            }
+        } else {
+            classify_macos_volume(&path)
+        };
+        if !is_root && classification.ignore {
+            continue;
+        }
         let df = Command::new("df")
             .arg("-kP")
             .arg(&path)
@@ -710,7 +949,11 @@ fn volumes_for(points: Vec<PathBuf>) -> Vec<Volume> {
             path: path.to_string_lossy().into_owned(),
             total_bytes,
             free_bytes,
-            external: path != Path::new("/"),
+            external: if is_root {
+                false
+            } else {
+                classification.external.unwrap_or(true)
+            },
         });
     }
     out
@@ -718,8 +961,10 @@ fn volumes_for(points: Vec<PathBuf>) -> Vec<Volume> {
 
 /// Volumes locais e externos (SSDs, HDs, cartões) com espaço livre quando disponível.
 #[tauri::command]
-pub fn local_volumes() -> Result<Vec<Volume>> {
-    Ok(volumes_for(mount_points()))
+pub async fn local_volumes() -> Result<Vec<Volume>> {
+    tauri::async_runtime::spawn_blocking(|| Ok(volumes_for(mount_points())))
+        .await
+        .map_err(|_| "Não foi possível consultar os discos disponíveis.".to_owned())?
 }
 
 // O rclone recebe a oportunidade de limpar o arquivo parcial antes da finalização forçada.
@@ -1790,7 +2035,10 @@ pub struct EngineDiagnostics {
 pub fn get_engine_diagnostics() -> EngineDiagnostics {
     let memory = resource::system_memory();
     let to_mib = |b: u64| b / (1024 * 1024);
-    let rclone_version = rclone_opt::detect_rclone_version(Path::new("rclone"))
+    let rclone_version = Tool::default()
+        .binary()
+        .ok()
+        .and_then(|bin| rclone_opt::detect_rclone_version(&bin))
         .map(|v| format!("v{}.{}.{}", v.major, v.minor, v.patch));
     let learned_profiles = adaptive::LearnedProfileStore::default_path()
         .map(|p| adaptive::LearnedProfileStore::load(&p).profiles.len())
@@ -2322,6 +2570,100 @@ mod tests {
         assert!(fx.cloud.join("Projeto").is_dir());
         assert_eq!(create_remote_folder(&fx.tool, "Mídia", &[], "Projeto").unwrap_err(), EXISTS);
         assert_eq!(create_remote_folder(&fx.tool, "Outro", &[], "X").unwrap_err(), "Selecione uma conexão Google Drive configurada no rclone.");
+    }
+
+    #[test]
+    fn resolves_bundled_rclone_independent_of_app_name() {
+        let dir = std::env::temp_dir().join(format!("rsend-bundle-{}", std::process::id()));
+        let macos = dir.join("RSend.app/Contents/MacOS");
+        fs::create_dir_all(&macos).unwrap();
+        let sidecar = macos.join("rclone");
+        fs::write(&sidecar, b"#!/bin/sh\n").unwrap();
+        let exe = macos.join("RSend");
+        assert_eq!(
+            resolve_rclone_binary(Some(&exe), &[]),
+            Some(sidecar.clone())
+        );
+        let alt_exe = macos.join("rsend");
+        assert_eq!(
+            resolve_rclone_binary(Some(&alt_exe), &[]),
+            Some(sidecar)
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn lists_zero_drives_when_config_is_missing_or_empty() {
+        let missing = std::env::temp_dir().join(format!("rsend-no-conf-{}.conf", std::process::id()));
+        let _ = fs::remove_file(&missing);
+        let tool = Tool {
+            config: Some(missing),
+        };
+        assert!(tool.drives().unwrap().is_empty());
+
+        let empty = std::env::temp_dir().join(format!("rsend-zero-conf-{}.conf", std::process::id()));
+        fs::write(&empty, b"").unwrap();
+        let tool_empty = Tool {
+            config: Some(empty.clone()),
+        };
+        assert!(tool_empty.drives().unwrap().is_empty());
+        let _ = fs::remove_file(empty);
+    }
+
+    #[test]
+    fn filters_recovery_and_auxiliary_volumes() {
+        for ignored in [
+            "Recovery",
+            "recovery",
+            "Preboot",
+            "VM",
+            "Update",
+            "Macintosh HD",
+            "Macintosh HD - Data",
+            "com.apple.TimeMachine.localsnapshots",
+            ".timemachine",
+        ] {
+            assert!(is_ignored_volume_name(ignored), "deveria ignorar {ignored}");
+        }
+        for allowed in ["RIVE_SSD", "Samsung T7", "Cartão A001", "Backup 2026"] {
+            assert!(!is_ignored_volume_name(allowed), "não deveria ignorar {allowed}");
+        }
+        let vols = volumes_for(vec![
+            PathBuf::from("/"),
+            PathBuf::from("/Volumes/Recovery"),
+            PathBuf::from("/Volumes/Preboot"),
+            PathBuf::from("/Volumes/VM"),
+        ]);
+        assert_eq!(vols.len(), 1);
+        assert_eq!(vols[0].path, "/");
+        assert!(!vols[0].external);
+
+        let rec = parse_diskutil_info(
+            "   Volume Name:               Recovery\n   Mount Point:               /System/Volumes/Recovery\n   APFS Volume Role:          Recovery\n   Device Location:           Internal\n",
+        );
+        assert!(rec.ignore);
+        assert_eq!(rec.external, Some(false));
+
+        let ssd = parse_diskutil_info(
+            "   Volume Name:               RIVE_SSD\n   Mount Point:               /Volumes/RIVE_SSD\n   Device Location:           External\n   Internal:                  No\n",
+        );
+        assert!(!ssd.ignore);
+        assert_eq!(ssd.external, Some(true));
+    }
+
+    #[test]
+    fn failure_classifies_all_reliability_scenarios() {
+        assert!(failure("write failed: no space left on device").contains("disco de destino"));
+        assert!(failure("googleapi: Error 403: storageQuotaExceeded").contains("Google Drive cheio"));
+        assert!(failure("read /Volumes/SSD: device not configured").contains("SSD externo"));
+        assert!(failure("read /Volumes/SSD: input/output error").contains("SSD externo"));
+        assert!(failure("dial tcp: lookup www.googleapis.com: no such host").contains("internet"));
+        assert!(failure("read tcp: connection reset by peer").contains("internet"));
+        assert!(failure("googleapi: Error 403: userRateLimitExceeded").contains("limitou temporariamente"));
+        assert!(failure("open file: permission denied").contains("Acesso negado"));
+        assert!(failure("object not found").contains("indisponível"));
+        assert!(failure("oauth2: invalid_grant").contains("autorização expirou"));
+        assert!(failure("destination exists and --immutable is set").contains("Conflito"));
     }
 }
 #[cfg(feature = "benchmark-cli")]
