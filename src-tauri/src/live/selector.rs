@@ -1,12 +1,8 @@
-//! Arquitetura Híbrida e Engine Selector (Seção 15).
+//! Seleção de motores.
 //!
-//! Escolhe o motor mais rápido e seguro para cada operação:
-//! - Download individual grande (>= 16 MiB) no Google Drive: Motor Nativo Rust (HTTP Range paralelo +
-//!   dynamic tail splitting + retomada multi-stream), com fallback automático para `rclone` otimizado;
-//! - Upload individual grande (>= 16 MiB) no Google Drive: Motor Nativo Rust (double-buffering +
-//!   SHA-256 inline de passagem única + recuperação 308/410), com fallback automático para `rclone` otimizado;
-//! - Pastas, lotes de muitos arquivos pequenos, clonagem Drive→Drive e remotes não-Drive:
-//!   `rclone` otimizado (ou padrão quando explicitamente selecionado para comparação).
+//! Auto prioriza RclonePure até haver benchmarks comparáveis. O usuário pode
+//! selecionar rclone otimizado, legado ou Rust experimental; este tem fallback
+//! RclonePure quando elegível. Ainda não há seletor treinado por benchmark.
 
 use super::adaptive::{TransferDirection, WorkloadKind};
 use super::native_download::HttpProtocol;

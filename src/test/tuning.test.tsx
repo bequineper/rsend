@@ -68,7 +68,9 @@ it("aplica os perfis e permite ajustes independentes", () => {
     return <Performance prefs={p} change={set} />;
   }
   render(<Host />);
+  expect(screen.getByText(/No modo Automático, o RSend prioriza o rclone padrão/)).toBeInTheDocument();
   fireEvent.click(screen.getByText("Avançado"));
+  expect(screen.getByRole("option", { name: "Rclone Puro" })).toBeInTheDocument();
   fireEvent.click(screen.getByText("Vídeos grandes"));
   expect(screen.getByLabelText("Conexões por arquivo")).toHaveValue("16");
   expect(screen.getByLabelText(/Priorizar retomada/)).not.toBeChecked();

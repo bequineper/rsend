@@ -262,10 +262,7 @@ export function Performance({
             </select>
           </label>
           <p>
-            O motor híbrido do RSend escolhe automaticamente entre o motor nativo
-            Rust (downloads multi-stream com retomada e uploads com double-buffering
-            + SHA-256 inline) e o rclone otimizado para lotes e pastas, respeitando
-            o orçamento seguro de memória.
+            No modo Automático, o RSend prioriza o rclone padrão com proteção contra sobrescrita. Rclone otimizado e Rust nativo experimental podem ser escolhidos no modo avançado; o seletor ainda não é treinado por benchmark.
           </p>
         </>
       ) : (
