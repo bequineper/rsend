@@ -1,14 +1,16 @@
 {
   "name": "rsend",
   "private": true,
-  "version": "0.6.0",
+  "version": "0.9.1",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
-    "dmg": "bash scripts/dmg.sh"
+    "prepare:rclone": "bash scripts/prepare-rclone.sh",
+    "dmg": "bash scripts/dmg.sh",
+    "verify:dmg": "bash scripts/verify-dmg.sh"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

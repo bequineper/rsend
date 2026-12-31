@@ -1,6 +1,6 @@
 [package]
 name = "rsend"
-version = "0.6.0"
+version = "0.9.1"
 description = "RSend • Transferência de arquivos da RIVE"
 authors = ["RIVE"]
 edition = "2024"
