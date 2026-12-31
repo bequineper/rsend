@@ -1,0 +1,75 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  body {
+    margin: 0;
+    background-color: #090a0c;
+    color: #e4e4e7;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+    font-size: 13px;
+    line-height: 1.4;
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+    overflow: hidden;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #272b36;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #3a4050;
+}
+
+/* A barra nativa sobreposta ocupa o topo da janela no macOS. */
+.rive-titlebar {
+  height: 30px;
+  flex: none;
+  background: #0d0f13;
+  border-bottom: 1px solid #232730;
+}
+
+/* Evita que o nome da conta empurre os botões para fora do painel. */
+main:has(select[aria-label="Conta de origem"]) {
+  container-type: inline-size;
+}
+main :is(select[aria-label="Conta de origem"], select[aria-label="Conta de destino"]) {
+  min-width: 0;
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+main div:has(> select[aria-label^="Conta de "]) {
+  min-width: 0;
+  flex: 1;
+  margin-right: 8px;
+}
+main div:has(> select[aria-label^="Conta de "]) > :is(span, button) {
+  flex-shrink: 0;
+}
+@container (max-width: 980px) {
+  main div:has(> select[aria-label^="Conta de "]) > span {
+    display: none;
+  }
+  main .tabular-nums .w-12 {
+    display: none;
+  }
+}
