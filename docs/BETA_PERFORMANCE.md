@@ -20,3 +20,6 @@ Ainda não há causalidade estabelecida. Compilação debug vs release, variaç�
 - [DriveSync / dsync](https://github.com/scaleninja/drivesync): cliente Rust focado em uma pasta local e uma pasta Drive. O README relata plano antes de mudanças, sem exclusão por padrão, MD5, transferências paralelas e uploads retomáveis. É uma hipótese para avaliação futura, não prova de superioridade; não foi instalado nem testado nesta etapa.
 
 A etapa inicial é de uso único: o marcador `stage1-started` impede nova execução mesmo após falha ou interrupção, evitando reiniciar o orçamento acumulado silenciosamente. O download direto usa os padrões do rclone em pasta nova; os resultados são exploratórios e não autorizam automaticamente uma nova rodada.
+
+## Baseline de download
+A documentação do rclone descreve cutoff padrão de 256 MiB e 4 streams para destinos capazes, incluindo disco local, com escrita direta em offsets: https://rclone.org/docs/#multi-thread-cutoff-sizesuffix e https://rclone.org/docs/#multi-thread-streams-int. Assim, 500 MB para disco local pode usar multithread mesmo sem flags de tuning. Isso não demonstra a causa dos 183 vs 67 Mbps: versão, configuração, rede e tempo de verificação devem ser medidos. O Rust também usa Range e verifica o arquivo após o download; compare tempo de transferência e verifyMs sem interpretar uma rodada como causalidade.
