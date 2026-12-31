@@ -97,7 +97,7 @@ pub fn benchmark_transfer(
             }
             return Ok(serde_json::json!({
                 "status": job.status, "engine": job.engine, "protocol": job.protocol,
-                "elapsedSeconds": job.elapsed_seconds, "completedBytes": job.completed_bytes,
+                "elapsedSeconds": job.elapsed_seconds, "completedBytes": job.completed_bytes.saturating_add(job.bytes),
                 "retries": job.retries, "verifyMs": job.verify_ms
             })
             .to_string());

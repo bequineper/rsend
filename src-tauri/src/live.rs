@@ -165,8 +165,39 @@ fn failure(raw: &str) -> String {
     };
     note.into()
 }
+fn rclone_base_args(pure: bool) -> Vec<&'static str> {
+    let mut args = vec!["--ask-password=false"];
+    if !pure {
+        args.extend([
+            "--contimeout",
+            "12s",
+            "--timeout",
+            "60s",
+            "--low-level-retries",
+            "3",
+        ]);
+    }
+    args
+}
+
+#[cfg(test)]
+mod pure_command_tests {
+    use super::rclone_base_args;
+    #[test]
+    fn pure_leaves_retry_and_timeout_defaults() {
+        assert_eq!(rclone_base_args(true), vec!["--ask-password=false"]);
+        let tuned = rclone_base_args(false);
+        assert!(tuned.contains(&"--contimeout"));
+        assert!(tuned.contains(&"--timeout"));
+        assert!(tuned.contains(&"--low-level-retries"));
+    }
+}
+
 impl Tool {
     fn command(&self, verb: &str) -> Result<Command> {
+        self.command_with_defaults(verb, false)
+    }
+    fn command_with_defaults(&self, verb: &str, pure: bool) -> Result<Command> {
         let bundled = std::env::current_exe()
             .ok()
             .filter(|path| {
@@ -205,17 +236,8 @@ impl Tool {
                 .to_str()
                 .unwrap(),
         ]);
-        c.arg(verb)
-            .args([
-                "--ask-password=false",
-                "--contimeout",
-                "12s",
-                "--timeout",
-                "60s",
-                "--low-level-retries",
-                "3",
-            ])
-            .stdin(Stdio::null())
+        c.arg(verb).args(rclone_base_args(pure));
+        c.stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         Ok(c)
@@ -615,8 +637,7 @@ fn rclone_profile(upload: bool, mbps: u32, parallel: u8) -> RcloneProfile {
     }
 }
 
-fn copy_args(r: &Request, files: usize) -> Vec<String> {
-    let (profile, extra) = tuning::settings(r, files);
+fn pure_rclone(r: &Request) -> bool {
     let pure = matches!(
         r.tuning
             .as_ref()
@@ -625,6 +646,12 @@ fn copy_args(r: &Request, files: usize) -> Vec<String> {
             | selector::EngineKind::RclonePure
             | selector::EngineKind::NativeRust
     );
+    pure
+}
+
+fn copy_args(r: &Request, files: usize) -> Vec<String> {
+    let (profile, extra) = tuning::settings(r, files);
+    let pure = pure_rclone(r);
     let has_files = files > 0;
     let mut args = vec![
         "--immutable".into(),
@@ -672,7 +699,7 @@ fn copy_args(r: &Request, files: usize) -> Vec<String> {
 impl Tool {
     fn copy(&self, group: Group, r: &Request, engine: &Engine) -> Result<()> {
         engine.check()?;
-        let mut cmd = self.command("copy")?;
+        let mut cmd = self.command_with_defaults("copy", pure_rclone(r))?;
         #[cfg(test)]
         cmd.arg("--disable=Copy"); // Força a leitura de bytes em vez do clone instantâneo do APFS.
         cmd.args(copy_args(r, group.files.len()));
