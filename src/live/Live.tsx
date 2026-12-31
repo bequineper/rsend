@@ -1,4 +1,6 @@
 import { Performance } from "./Performance";
+import { PerformanceLab } from "./PerformanceLab";
+import { SpeedChart } from "./SpeedChart";
 import { loadPreferences, storageKey } from "./tuning";
 import { ConnectDrive } from "./ConnectDrive";
 import type { CloneRequest } from "./browser";
@@ -385,12 +387,14 @@ export function Live({ onDemo }: { onDemo: () => void }) {
   const pick = () => void pickFolder(false);
   const pickOnTransfers = () => void pickFolder(true);
 
+  const cloneVersionSupported =
+    setup?.version === "rclone v1.75.2" || setup?.version === "rclone v1.76.0";
   const cloneReady =
     !locked &&
     origin.ready &&
     destination.ready &&
     origin.base !== destination.base &&
-    setup?.version === "rclone v1.75.2";
+    cloneVersionSupported;
   async function startClone() {
     if (!clone || !cloneReady) return;
     setBusy(true);
@@ -420,7 +424,9 @@ export function Live({ onDemo }: { onDemo: () => void }) {
       names,
       parallel: !upload && prefs.advanced ? prefs.downloads : parallel,
       mbps: !upload && prefs.advanced ? prefs.downMbps : mbps,
-      ...(prefs.advanced ? { tuning: prefs.tuning } : {}),
+      ...(prefs.advanced || (prefs.tuning.mode && prefs.tuning.mode !== "automatic")
+        ? { tuning: prefs.tuning }
+        : {}),
     });
   }
   async function start() {
@@ -614,9 +620,9 @@ export function Live({ onDemo }: { onDemo: () => void }) {
                   </div>
                   {cloning && (
                     <span className="rs-note">
-                      {setup?.version !== "rclone v1.75.2"
-                        ? "Clonagem disponível com rclone v1.75.2."
-                        : setup.drives.length < 2
+                      {!cloneVersionSupported
+                        ? "Clonagem disponível com rclone v1.75.2 ou v1.76.0."
+                        : (setup?.drives.length ?? 0) < 2
                           ? "Configure duas conexões Google Drive para clonar."
                           : "Escolha a origem à esquerda e o destino à direita."}
                     </span>
@@ -799,6 +805,7 @@ export function Live({ onDemo }: { onDemo: () => void }) {
                   </p>
                 )}
                 <Performance prefs={prefs} change={setPrefs} />
+                <PerformanceLab />
                 <section className="rs-card">
                   <h2>Proteção dos originais</h2>
                   <p>
@@ -1060,6 +1067,40 @@ function Progress({ job: j, cancel }: { job: Job; cancel: () => void }) {
       {!!j.resumedBytes && (
         <p>{formatBytes(j.resumedBytes)} reaproveitados da tentativa anterior.</p>
       )}
+      {(j.engine || j.protocol || !!j.activeConnections || !!j.peakMemoryBytes) && (
+        <div className="rs-telemetry-grid">
+          {j.engine && (
+            <span>
+              Motor <b>{j.engine}</b>
+            </span>
+          )}
+          {j.protocol && (
+            <span>
+              Protocolo <b>{j.protocol}</b>
+            </span>
+          )}
+          <span>
+            Conexões ativas <b>{j.activeConnections ?? 0}</b>
+          </span>
+          <span>
+            Memória buffers{" "}
+            <b>
+              {formatBytes(j.bufferMemoryBytes ?? 0)}
+              {j.peakMemoryBytes ? ` (pico ${formatBytes(j.peakMemoryBytes)})` : ""}
+            </b>
+          </span>
+          <span>
+            Retentativas / 429{" "}
+            <b>
+              {j.retries ?? 0} / {j.rateLimitHits ?? 0}
+            </b>
+          </span>
+          <span>
+            Saturação <b>{j.saturated ? "Atingida" : "Em ajuste"}</b>
+          </span>
+        </div>
+      )}
+      <SpeedChart samples={j.speedSamples} />
       {!!j.elapsedSeconds && !j.cloudOnly && (
         <div className="rs-rates">
           <span>

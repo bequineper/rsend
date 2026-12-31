@@ -32,6 +32,27 @@ export interface CloneRequest {
   names: string[];
   parallel: number;
 }
+export interface SpeedSample {
+  elapsedMs: number;
+  instantBps: number;
+  ewmaBps: number;
+  activeConnections: number;
+  activeFiles: number;
+  bufferMemoryBytes: number;
+}
+export interface EngineDiagnostics {
+  memory: {
+    totalBytes: number;
+    availableBytes: number;
+    pressureRatio: number;
+    detected: boolean;
+  };
+  automaticBudgetMib: number;
+  maxPerformanceBudgetMib: number;
+  economicBudgetMib: number;
+  rcloneVersion: string | null;
+  learnedProfiles: number;
+}
 export interface Job {
   id: number;
   active: boolean;
@@ -53,6 +74,16 @@ export interface Job {
   resumedBytes?: number;
   cloudOnly?: boolean;
   completedBytes: number;
+  engine?: string;
+  protocol?: string;
+  activeConnections?: number;
+  bufferMemoryBytes?: number;
+  peakMemoryBytes?: number;
+  retries?: number;
+  rateLimitHits?: number;
+  goodputSpeed?: number;
+  saturated?: boolean;
+  speedSamples?: SpeedSample[];
 }
 
 export function usePane(remote: boolean, initial = "") {
