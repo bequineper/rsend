@@ -1,11 +1,12 @@
 mod commands;
-mod live;
+pub mod live;
 use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .manage(live::Engine::default())
+        .manage(live::perf_lab::PerfLabState::default())
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event
                 && window.state::<live::Engine>().active()
@@ -30,6 +31,11 @@ pub fn run() {
             live::clone::start_clone,
             live::copy_status,
             live::cancel_copy,
+            live::get_engine_diagnostics,
+            live::perf_lab::start_perf_lab,
+            live::perf_lab::perf_lab_status,
+            live::perf_lab::cancel_perf_lab,
+            live::perf_lab::export_perf_lab,
         ])
         .build(tauri::generate_context!())
         .expect("erro ao iniciar o RSend")
