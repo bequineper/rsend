@@ -33,6 +33,7 @@ export function Sidebar({ liveCount }: { liveCount?: number }) {
     liveCount ??
     transfers.filter((t) => t.status === "running" || t.status === "queued")
       .length;
+  const isDev = Boolean(systemInfo?.isDev ?? import.meta.env.DEV);
 
   return (
     <aside
@@ -116,7 +117,7 @@ export function Sidebar({ liveCount }: { liveCount?: number }) {
       {/* Bottom status */}
       <div className="border-t border-[#232730] p-2.5 text-[11px] text-zinc-500">
         {sidebarCollapsed ? (
-          <div className="flex justify-center" title="Backend Rust conectado">
+          <div className="flex justify-center" title="RSend conectado">
             <HardDrive size={14} className="text-lime-400" />
           </div>
         ) : (
@@ -126,11 +127,12 @@ export function Sidebar({ liveCount }: { liveCount?: number }) {
               <span className="text-zinc-400">
                 {systemInfo
                   ? `${systemInfo.os}/${systemInfo.arch}`
-                  : "Rust IPC"}
+                  : "Nativo"}
               </span>
             </span>
-            <span className="tabular-nums text-zinc-600">
-              v{systemInfo?.version ?? "0.6.0"}
+            <span className="tabular-nums text-zinc-500">
+              v{systemInfo?.version ?? "0.9.1"}
+              {isDev ? " · DEV" : ""}
             </span>
           </div>
         )}

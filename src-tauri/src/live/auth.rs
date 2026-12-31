@@ -3,6 +3,33 @@ use super::*;
 
 const CANCELED: &str = "Conexão cancelada. Você pode fechar a aba do Google.";
 const FAILED: &str = "Não foi possível concluir a autorização. Confira o navegador e atualize a lista antes de tentar de novo.";
+const OFFLINE: &str = "Sem conexão com a internet. Verifique sua rede e tente novamente.";
+const PORT_BUSY: &str = "Outra janela de autorização do Google já está aberta neste computador. Feche a tentativa anterior e tente novamente.";
+const DENIED: &str = "Autorização não concluída no Google. Tente novamente e aceite as permissões solicitadas.";
+
+/// Classifica erros do fluxo OAuth em mensagens fixas, sem nunca expor tokens ou logs brutos.
+fn classify_login_error(raw: &str) -> &'static str {
+    let m = raw.to_ascii_lowercase();
+    if m.contains("address already in use") || m.contains("bind:") {
+        PORT_BUSY
+    } else if m.contains("no such host")
+        || m.contains("network is unreachable")
+        || m.contains("i/o timeout")
+        || m.contains("tls handshake")
+        || m.contains("temporary failure in name resolution")
+        || (m.contains("dial tcp") && !m.contains("127.0.0.1"))
+    {
+        OFFLINE
+    } else if m.contains("access_denied")
+        || m.contains("state did not match")
+        || m.contains("failed to get token")
+        || m.contains("authorization failed")
+    {
+        DENIED
+    } else {
+        FAILED
+    }
+}
 
 fn validate_name(name: &str) -> Result<()> {
     if !(2..=48).contains(&name.chars().count())
@@ -25,7 +52,7 @@ fn preflight(tool: &Tool, name: &str) -> Result<()> {
             .map_err(|_| FAILED)?;
     for remote in existing {
         if remote["name"].as_str().ok_or(FAILED)?.to_lowercase() == name.to_lowercase() {
-            return Err("Esse nome já existe no rclone. Escolha outro nome.".into());
+            return Err("Esse nome já existe. Escolha outro nome.".into());
         }
     }
     Ok(())
@@ -50,7 +77,7 @@ fn authorize(engine: &Engine, name: &str) -> Result<()> {
             "--no-output",
         ])
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(|_| MISSING)?;
     await_login(&mut child, engine)?;
@@ -62,14 +89,34 @@ fn authorize(engine: &Engine, name: &str) -> Result<()> {
 
 /// Aguarda o navegador concluir o login, respeitando cancelamento e limite de 5 minutos.
 fn await_login(child: &mut std::process::Child, engine: &Engine) -> Result<()> {
+    let err_reader = child.stderr.take().map(|mut err| {
+        thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = err.by_ref().take(65536).read_to_end(&mut buf);
+            String::from_utf8_lossy(&buf).into_owned()
+        })
+    });
     let start = Instant::now();
     loop {
         match child.try_wait() {
-            Ok(Some(status)) if status.success() => return Ok(()),
-            Ok(Some(_)) => return Err(FAILED.into()),
+            Ok(Some(status)) if status.success() => {
+                if let Some(handle) = err_reader {
+                    let _ = handle.join();
+                }
+                return Ok(());
+            }
+            Ok(Some(_)) => {
+                let raw = err_reader
+                    .and_then(|h| h.join().ok())
+                    .unwrap_or_default();
+                return Err(classify_login_error(&raw).into());
+            }
             Ok(None) => {}
             Err(_) => {
                 stop_copy(child);
+                if let Some(handle) = err_reader {
+                    let _ = handle.join();
+                }
                 return Err(FAILED.into());
             }
         }
@@ -77,6 +124,9 @@ fn await_login(child: &mut std::process::Child, engine: &Engine) -> Result<()> {
         if abort || start.elapsed() > Duration::from_secs(300) {
             let _ = child.kill();
             let _ = child.wait();
+            if let Some(handle) = err_reader {
+                let _ = handle.join();
+            }
             return Err(if abort {
                 CANCELED
             } else {
@@ -92,16 +142,16 @@ fn await_login(child: &mut std::process::Child, engine: &Engine) -> Result<()> {
 fn reconnect(engine: &Engine, name: &str) -> Result<()> {
     let tool = Tool::default();
     if !tool.drives()?.iter().any(|item| item == name) {
-        return Err("Conexão não encontrada no rclone. Atualize a lista.".into());
+        return Err("Conta não encontrada. Atualize a lista e tente novamente.".into());
     }
     if engine.lock().abort_login {
         return Err(CANCELED.into());
     }
     let mut child = tool
         .command("config")?
-        .args(["reconnect", &format!("{name}:"), "--no-output"])
+        .args(["reconnect", &format!("{name}:"), "--auto-confirm"])
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(|_| MISSING)?;
     await_login(&mut child, engine)
@@ -204,5 +254,37 @@ mod tests {
                 .launch(None, "a".into(), "b".into(), 1, |_| Ok(()))
                 .is_err()
         );
+    }
+    #[test]
+    fn classifies_login_errors_without_leaking_tokens() {
+        let sensitive = r#"2026/12/31 ERROR: dial tcp: lookup oauth2.googleapis.com: no such host token={"access_token":"ya29.SECRET"}"#;
+        let msg = classify_login_error(sensitive);
+        assert_eq!(msg, OFFLINE);
+        assert!(!msg.contains("ya29.SECRET"));
+        assert_eq!(
+            classify_login_error("listen tcp 127.0.0.1:53682: bind: address already in use"),
+            PORT_BUSY
+        );
+        assert_eq!(
+            classify_login_error("oauth2: access_denied by user"),
+            DENIED
+        );
+        assert_eq!(classify_login_error("erro qualquer sem pista"), FAILED);
+    }
+    #[test]
+    fn preflight_works_with_missing_or_empty_config() {
+        let missing = std::env::temp_dir().join(format!("rsend-missing-{}.conf", std::process::id()));
+        let _ = fs::remove_file(&missing);
+        let tool = Tool {
+            config: Some(missing.clone()),
+        };
+        assert!(preflight(&tool, "Minha Conta").is_ok());
+        let empty = std::env::temp_dir().join(format!("rsend-empty-{}.conf", std::process::id()));
+        fs::write(&empty, b"").unwrap();
+        let tool_empty = Tool {
+            config: Some(empty.clone()),
+        };
+        assert!(preflight(&tool_empty, "Minha Conta").is_ok());
+        let _ = fs::remove_file(empty);
     }
 }

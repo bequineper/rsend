@@ -18,7 +18,7 @@ import { X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Sidebar } from "../components/Sidebar";
 import { useAppStore } from "../store/useAppStore";
-import { formatBytes } from "../utils/format";
+import { formatRate } from "../utils/format";
 import { Panel } from "./Panel";
 import { QueueConfirmModal } from "./QueueSection";
 import { usePane, type Job, type Request, type Setup } from "./browser";
@@ -57,13 +57,31 @@ const headings = {
 };
 
 type Login = false | { mode: "new" } | { mode: "reconnect"; drive: string };
+const SHOW_HIDDEN_KEY = "rsend.show-hidden.v1";
+
+function loadShowHidden(): boolean {
+  try {
+    return localStorage.getItem(SHOW_HIDDEN_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
 
 export function Live({ onDemo }: { onDemo: () => void }) {
   const { activeTab: tab, setActiveTab: go, systemInfo } = useAppStore();
-  const mac = usePane(false, "", "mac"),
-    cloud = usePane(true, "", "cloud");
-  const origin = usePane(true, "", "origin"),
-    destination = usePane(true, "", "destination");
+  const [showHidden, setShowHidden] = useState<boolean>(loadShowHidden);
+  const toggleShowHidden = () => setShowHidden((v) => !v);
+  useEffect(() => {
+    try {
+      localStorage.setItem(SHOW_HIDDEN_KEY, showHidden ? "true" : "false");
+    } catch {
+      /* sem persistência */
+    }
+  }, [showHidden]);
+  const mac = usePane(false, "", "mac", showHidden),
+    cloud = usePane(true, "", "cloud", showHidden);
+  const origin = usePane(true, "", "origin", showHidden),
+    destination = usePane(true, "", "destination", showHidden);
   const [cloning, setCloning] = useState(false);
   const [clone, setClone] = useState<CloneRequest>();
   const [setup, setSetup] = useState<Setup>();
@@ -537,9 +555,10 @@ export function Live({ onDemo }: { onDemo: () => void }) {
   ).length;
   const sidebarCount = queueLiveCount + (job?.active && !queueActiveId ? 1 : 0);
   const [title, help] = headings[tab];
+  const isDev = Boolean(systemInfo?.isDev ?? import.meta.env.DEV);
   const connection = loading
-    ? "Procurando rclone…"
-    : setup?.version || "Verifique o rclone";
+    ? "Preparando motor…"
+    : setup?.version || "Motor indisponível";
   const pendingPaths = pending ? formatRequestPaths(pending) : null;
   const modalOpen =
     login !== false || !!pending || !!queueConfirm || !!clone || intro;
@@ -557,13 +576,16 @@ export function Live({ onDemo }: { onDemo: () => void }) {
             <span>
               <i />
               RSend
+              {isDev && (
+                <b className="rs-dev-badge" title="Build de desenvolvimento">
+                  DEV
+                </b>
+              )}
             </span>
             <button onClick={() => go("accounts")}>{connection}</button>
             <button className="rs-right" onClick={() => go("transfers")}>
               {job?.active
-                ? "Copiando · " +
-                  formatBytes(Math.max(0, Math.round(job.speed))) +
-                  "/s"
+                ? "Copiando · " + (job.speed > 0 ? formatRate(job.speed) : "Calculando…")
                 : !checked
                   ? "Consultando transferências…"
                   : queuedItems.length > 0
@@ -661,6 +683,8 @@ export function Live({ onDemo }: { onDemo: () => void }) {
                         choose={() => go("accounts")}
                         locked={locked}
                         canCopy={cloneReady}
+                        showHidden={showHidden}
+                        onToggleHidden={toggleShowHidden}
                         actionLabel="Clonar"
                         copy={() =>
                           setClone({
@@ -681,6 +705,8 @@ export function Live({ onDemo }: { onDemo: () => void }) {
                         choose={() => go("accounts")}
                         locked={locked}
                         canCopy={false}
+                        showHidden={showHidden}
+                        onToggleHidden={toggleShowHidden}
                       />
                     </div>
                     <div className="rs-note">
@@ -721,6 +747,8 @@ export function Live({ onDemo }: { onDemo: () => void }) {
                         dropHint="Solte para baixar para esta pasta"
                         canCopy={canCopy}
                         locked={locked || !setup}
+                        showHidden={showHidden}
+                        onToggleHidden={toggleShowHidden}
                       />
                       <Panel
                         pane={cloud}
@@ -732,6 +760,8 @@ export function Live({ onDemo }: { onDemo: () => void }) {
                         dropHint="Solte para enviar para esta pasta"
                         canCopy={canCopy}
                         locked={locked}
+                        showHidden={showHidden}
+                        onToggleHidden={toggleShowHidden}
                       />
                     </div>
                     <div className="rs-note">
@@ -772,9 +802,12 @@ export function Live({ onDemo }: { onDemo: () => void }) {
                 macBase={mac.base}
                 rcloneVersion={setup?.version}
                 appVersion={systemInfo?.version}
+                isDev={isDev}
                 locked={locked}
                 showBadge={showBadge}
                 onShowBadge={setShowBadge}
+                showHidden={showHidden}
+                onShowHidden={setShowHidden}
                 onPickFolder={pickOnTransfers}
                 onReopenIntro={() => {
                   resetOnboarding();
@@ -825,6 +858,7 @@ export function Live({ onDemo }: { onDemo: () => void }) {
       {intro && !loading && setup && (
         <Onboarding
           drives={setup.drives}
+          selectedDrive={cloud.base}
           macBase={mac.base}
           locked={login !== false}
           onFinish={() => {
@@ -833,6 +867,7 @@ export function Live({ onDemo }: { onDemo: () => void }) {
           }}
           onPickFolder={() => void pickFolder(true)}
           onConnectDrive={() => setLogin({ mode: "new" })}
+          onSelectDrive={(drive) => cloud.choose(drive)}
         />
       )}
       {login !== false && (
@@ -840,7 +875,10 @@ export function Live({ onDemo }: { onDemo: () => void }) {
           reconnect={login.mode === "reconnect" ? login.drive : undefined}
           close={(name) => {
             setLogin(false);
-            if (name) setConnected(name);
+            if (name) {
+              setConnected(name);
+              if (!cloud.base || intro) cloud.choose(name);
+            }
             refresh((v) => v + 1);
           }}
         />

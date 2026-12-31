@@ -152,7 +152,20 @@ function saveLocation(id: string, parts: string[]) {
 
 const INVALID_PATH = /caminho inv[áa]lido/i;
 
-export function usePane(remote: boolean, initial = "", id = "") {
+/** Arquivos ocultos/metadados do sistema filtrados apenas na visualização do Explorador. */
+export function isHiddenSystemEntry(name: string): boolean {
+  if (!name) return false;
+  if (name.startsWith(".")) return true;
+  const lower = name.toLowerCase();
+  return lower === "thumbs.db" || lower === "desktop.ini";
+}
+
+export function usePane(
+  remote: boolean,
+  initial = "",
+  id = "",
+  showHidden = false,
+) {
   const [base, setBase] = useState(initial);
   const [parts, setParts] = useState<string[]>(() => loadLocation(id));
   const [version, setVersion] = useState(0);
@@ -276,10 +289,16 @@ export function usePane(remote: boolean, initial = "", id = "") {
     };
   }, [base, parts, key, remote]);
 
+  const hiddenCount = useMemo(() => {
+    if (!ready) return 0;
+    return (data?.entries ?? []).filter((e) => isHiddenSystemEntry(e.Name)).length;
+  }, [ready, data]);
+
   const entries = useMemo(() => {
     if (!ready) return [];
     const needle = query.trim().toLowerCase();
     return (data?.entries ?? [])
+      .filter((e) => showHidden || !isHiddenSystemEntry(e.Name))
       .filter((e) => !needle || e.Name.toLowerCase().includes(needle))
       .sort((a, b) => {
         if (a.IsDir !== b.IsDir) return a.IsDir ? -1 : 1;
@@ -294,7 +313,13 @@ export function usePane(remote: boolean, initial = "", id = "") {
                 });
         return order.reverse ? -diff : diff;
       });
-  }, [ready, data, query, order]);
+  }, [ready, data, query, order, showHidden]);
+
+  useEffect(() => {
+    if (!showHidden) {
+      select((prev) => prev.filter((name) => !isHiddenSystemEntry(name)));
+    }
+  }, [showHidden]);
 
   const visible = useMemo(() => entries.map((e) => e.Name), [entries]);
 
@@ -346,6 +371,7 @@ export function usePane(remote: boolean, initial = "", id = "") {
     ready,
     loading,
     entries,
+    hiddenCount,
     visible,
     selected,
     selectedEntries,

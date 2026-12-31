@@ -97,6 +97,7 @@ export interface SystemInfo {
   os: string;
   arch: string;
   demoMode: boolean;
+  isDev?: boolean;
   backendStatus: string;
   timestampMs: number;
 }

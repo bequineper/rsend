@@ -34,6 +34,8 @@ interface Props {
   onDrop?: (names: string[], folder?: string) => void;
   dropHint?: string;
   notice?: (text: string) => void;
+  showHidden?: boolean;
+  onToggleHidden?: () => void;
 }
 
 const DRAG_TYPE = "application/x-rsend-names";
@@ -214,6 +216,8 @@ export function Panel({
   onDrop,
   dropHint,
   notice,
+  showHidden = false,
+  onToggleHidden,
 }: Props) {
   const cloud = !!drives;
   const isDestination = side === "destination";
@@ -314,6 +318,12 @@ export function Panel({
       },
       { label: "Atualizar", run: p.refresh },
     );
+    if (onToggleHidden) {
+      items.push({
+        label: showHidden ? "Ocultar arquivos de sistema" : "Mostrar arquivos ocultos",
+        run: onToggleHidden,
+      });
+    }
     if (copy) {
       items.splice(2, 0, {
         label: cloud ? "Baixar para o Mac" : "Enviar para o Google Drive",
@@ -529,8 +539,8 @@ export function Panel({
               ? !drives.length
                 ? "Nenhuma conexão Google Drive disponível. Confira as contas."
                 : side && drives.length < 2
-                  ? "Configure ao menos duas conexões Google Drive no rclone para clonar entre Drives."
-                  : "Selecione uma conexão do rclone para navegar."
+                  ? "Conecte ao menos duas contas Google Drive para clonar entre Drives."
+                  : "Selecione uma conta Google Drive para navegar."
               : "Use uma pasta do computador ou de um SSD externo."}
           </p>
           <button className="rs-secondary" onClick={choose} disabled={locked}>
@@ -719,6 +729,17 @@ export function Panel({
             {!isDestination && !!p.selected.length && (
               <button className="rs-link" onClick={p.selectNone}>
                 Limpar
+              </button>
+            )}
+            {onToggleHidden && (p.hiddenCount > 0 || showHidden) && (
+              <button
+                className="rs-link"
+                onClick={onToggleHidden}
+                title="Altera apenas a exibição no Explorador. O conteúdo de pastas copiadas não é modificado."
+              >
+                {showHidden
+                  ? "Ocultar arquivos de sistema"
+                  : `${p.hiddenCount} oculto(s) · Mostrar`}
               </button>
             )}
             {max > 0 && (

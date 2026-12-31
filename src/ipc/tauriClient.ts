@@ -10,10 +10,11 @@ export async function getSystemInfo(): Promise<SystemInfo> {
   if (!isTauriRuntime()) {
     return {
       appName: "RSend",
-      version: "0.2.0",
+      version: "0.9.1",
       os: "macos",
       arch: "aarch64",
       demoMode: true,
+      isDev: import.meta.env.DEV,
       backendStatus: "web-preview",
       timestampMs: Date.now(),
     };

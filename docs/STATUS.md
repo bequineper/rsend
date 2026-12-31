@@ -2,6 +2,13 @@
 
 Este documento existe para que qualquer engenheiro ou agente de IA continue o trabalho imediatamente sem precisar ler o histórico da conversa anterior.
 
+## 0.1. Missão 0.9.1 — Primeiro Beta Distribuível (`manus/distribution-0.9.1`)
+- **Branch**: `manus/distribution-0.9.1`, criada de `manus/product-experience-0.9` (`093c692`). PR aberto contra `manus/product-experience-0.9`; nenhum merge feito.
+- **Distribuição**: `productName: "RSend"`, versão `0.9.1` sincronizada em todos os manifests/locks, `identifier: "com.rive.transfer.beta"` preservado, `minimumSystemVersion: "14.0"`, sidecar reproduzível `rclone v1.76.0` + licença MIT via `scripts/prepare-rclone.sh` com SHA-256 fixado, `scripts/dmg.sh` e `scripts/verify-dmg.sh` atualizados.
+- **Correções reais**: `reconnect_drive` corrigido para `rclone v1.76.0` (`--auto-confirm`), `auth.rs` com classificação sanitizada de erros de rede/login, `local_volumes` filtrando `Recovery`/auxiliares APFS, Explorador ocultando `.DS_Store`/`.localized` por padrão com toggle visual, taxas adaptativas (`B/s`–`GB/s`) + `Sem amostra`, `drive_account_info` em `spawn_blocking` com timeout curto e retry individual por conta, textos técnicos simplificados, selo `DEV` apenas em builds de desenvolvimento, `failure()` reforçado para confiabilidade.
+- **Docs**: `docs/RELEASE_0.9.1.md`, `docs/BETA_TESTING.md`, `docs/WINDOWS_READINESS.md`.
+- **Limitação ambiental**: validado em Linux arm64 (`tsc`, `vitest` 9/9 56 testes, `npm run build`, `cargo test` 56 passed + 1 ignored, `cargo clippy`, `bash -n`, `scripts/prepare-rclone.sh`). Geração do DMG e validação macOS real dependem de Mac Apple Silicon.
+
 ## 0. Missão 0.9 — Product Experience (`manus/product-experience-0.9`)
 - **Branch**: `manus/product-experience-0.9`, criada de `skydive/rsend-beta-engine` (PR #2). PR aberto contra `skydive/rsend-beta-engine`; nenhum merge feito.
 - **Escopo**: interface real (`src/live/`). Não toca motores, parâmetros de desempenho, benchmarks nem a demonstração (`src/screens/`). O modo `Auto` continua `RclonePure` (política do Skydive).

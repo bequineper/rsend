@@ -11,17 +11,13 @@ import {
   Trash2,
 } from "lucide-react";
 import { useMemo, useState, type ComponentProps } from "react";
-import { formatBytes, formatEta } from "../utils/format";
+import { formatBytes, formatEta, formatRate, formatRatePair } from "../utils/format";
 import { QueueSection } from "./QueueSection";
 import { SpeedChart } from "./SpeedChart";
 import { supportsByteResume, type Job, type Request } from "./browser";
 import type { HistoryRecord, HistoryStatus } from "./history";
 
-export const perSecond = (bps: number) =>
-  `${(bps / 1e6).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} MB/s · ${(
-    (bps * 8) /
-    1e6
-  ).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} Mbps`;
+export const perSecond = (bps: number) => formatRatePair(bps);
 
 const isLocal = (p?: string) => !!p && p.startsWith("/");
 
@@ -108,14 +104,17 @@ function Progress({ job: j, cancel }: { job: Job; cancel?: () => void }) {
         {j.active && (
           <span className="rs-right rs-live-rate">
             {j.total ? percent + "% · " : ""}
-            {formatBytes(Math.max(0, Math.round(j.speed)))}/s
+            {j.speed > 0 ? formatRate(j.speed) : "Calculando…"}
             {j.eta != null ? " · " + formatEta(j.eta) : ""}
           </span>
         )}
       </div>
       <div className="rs-rates">
         <span>
-          Velocidade <b>{j.active ? perSecond(Math.max(0, j.speed)) : "—"}</b>
+          Velocidade{" "}
+          <b>
+            {j.active ? (j.speed > 0 ? perSecond(j.speed) : "Calculando…") : "—"}
+          </b>
         </span>
         {!!j.elapsedSeconds && (
           <>
@@ -123,10 +122,12 @@ function Progress({ job: j, cancel }: { job: Job; cancel?: () => void }) {
               Tempo <b>{j.elapsedSeconds.toFixed(1)} s</b>
             </span>
             <span>
-              Média <b>{perSecond(average)}</b>
+              Média{" "}
+              <b>{transferred > 0 && average > 0 ? perSecond(average) : "Sem amostra"}</b>
             </span>
             <span>
-              Máxima <b>{perSecond(j.peakSpeed || 0)}</b>
+              Máxima{" "}
+              <b>{j.peakSpeed && j.peakSpeed > 0 ? perSecond(j.peakSpeed) : "Sem amostra"}</b>
             </span>
           </>
         )}

@@ -8,11 +8,29 @@ import {
   ShieldCheck,
   TriangleAlert,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { formatBytes } from "../utils/format";
 import type { AccountInfo, Setup, Volume } from "./browser";
 
 type Info = AccountInfo | { error: string };
+const ACCOUNT_CHECK_TIMEOUT_MS = 25_000;
+
+function fetchAccountWithTimeout(drive: string): Promise<AccountInfo> {
+  return new Promise((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      reject("Tempo esgotado ao verificar esta conta. Clique em Tentar novamente.");
+    }, ACCOUNT_CHECK_TIMEOUT_MS);
+    invoke<AccountInfo>("drive_account_info", { drive })
+      .then((info) => {
+        window.clearTimeout(timer);
+        resolve(info);
+      })
+      .catch((err) => {
+        window.clearTimeout(timer);
+        reject(err);
+      });
+  });
+}
 
 function QuotaBar({ used, total, label }: { used?: number | null; total?: number | null; label: string }) {
   if (!total || used == null) return null;
@@ -38,12 +56,14 @@ function AccountCard({
   locked,
   onOpen,
   onReconnect,
+  onRetryCheck,
 }: {
   drive: string;
   info?: Info;
   locked: boolean;
   onOpen: () => void;
   onReconnect: () => void;
+  onRetryCheck: () => void;
 }) {
   const loading = !info;
   const failed = !!info && "error" in info;
@@ -101,6 +121,16 @@ function AccountCard({
         <button className="rs-action" disabled={locked || !ok} onClick={onOpen}>
           Abrir no explorador
         </button>
+        {!loading && !ok && !reauth && (
+          <button
+            className="rs-secondary"
+            disabled={locked}
+            onClick={onRetryCheck}
+            title="Verifica novamente apenas esta conta"
+          >
+            <RefreshCw size={13} /> Tentar novamente
+          </button>
+        )}
         <button
           className="rs-secondary rs-right"
           disabled={locked}
@@ -145,6 +175,34 @@ export function Accounts({
   const [volumes, setVolumes] = useState<Volume[]>();
   const drives = setup?.drives ?? [];
   const drivesKey = drives.join("\n");
+  const mountedRef = useRef(true);
+  const reqSeqRef = useRef<Record<string, number>>({});
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const checkSingleDrive = useCallback((drive: string) => {
+    const seq = (reqSeqRef.current[drive] ?? 0) + 1;
+    reqSeqRef.current[drive] = seq;
+    setInfos((prev) => {
+      const next = { ...prev };
+      delete next[drive];
+      return next;
+    });
+    void fetchAccountWithTimeout(drive)
+      .then((info) => {
+        if (!mountedRef.current || reqSeqRef.current[drive] !== seq) return;
+        setInfos((prev) => ({ ...prev, [drive]: info }));
+      })
+      .catch((err) => {
+        if (!mountedRef.current || reqSeqRef.current[drive] !== seq) return;
+        setInfos((prev) => ({ ...prev, [drive]: { error: String(err) } }));
+      });
+  }, []);
 
   useEffect(() => {
     if (!setup) return;
@@ -155,9 +213,7 @@ export function Accounts({
       return next;
     });
     for (const drive of setup.drives) {
-      invoke<AccountInfo>("drive_account_info", { drive })
-        .then((info) => current && setInfos((prev) => ({ ...prev, [drive]: info })))
-        .catch((err) => current && setInfos((prev) => ({ ...prev, [drive]: { error: String(err) } })));
+      checkSingleDrive(drive);
     }
     invoke<Volume[]>("local_volumes")
       .then((list) => current && setVolumes(list))
@@ -166,7 +222,7 @@ export function Accounts({
       current = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [drivesKey, revision, !!setup]);
+  }, [drivesKey, revision, !!setup, checkSingleDrive]);
 
   return (
     <div className="rs-stack">
@@ -189,13 +245,13 @@ export function Accounts({
           </p>
         )}
         {loading ? (
-          <p className="rs-note">Procurando conexões do rclone…</p>
+          <p className="rs-note">Carregando contas…</p>
         ) : !drives.length ? (
           <div className="rs-empty rs-empty-inline">
             <strong>Nenhuma conta conectada</strong>
             <p>
-              Conecte uma conta Google Drive para enviar e baixar arquivos. A autorização fica
-              guardada no rclone deste Mac.
+              Conecte uma conta Google Drive para enviar e baixar arquivos. A autorização fica salva
+              apenas neste computador.
             </p>
           </div>
         ) : (
@@ -208,13 +264,14 @@ export function Accounts({
                 locked={locked}
                 onOpen={() => onOpenDrive(d)}
                 onReconnect={() => onReconnect(d)}
+                onRetryCheck={() => checkSingleDrive(d)}
               />
             ))}
           </div>
         )}
         <p className="rs-note">
-          As conexões configuradas no rclone deste Mac são preservadas. O RSend nunca remove
-          contas nem mostra seus tokens.
+          Suas contas já configuradas neste computador são preservadas. O RSend nunca remove contas
+          nem exibe credenciais.
         </p>
       </section>
       <section className="rs-card" aria-label="Mac e SSD externo">
