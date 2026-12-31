@@ -2,6 +2,31 @@
 
 Todas as alterações relevantes do projeto RSend são registradas neste arquivo.
 
+## [0.9.1 — `manus/distribution-0.9.1`]
+
+Missão **0.9.1 — Primeiro Beta Distribuível**: empacotamento autônomo para macOS Apple Silicon, primeira experiência sem dependências externas, correções observadas no Mac real, confiabilidade e análise de prontidão para Windows x64. Base: `manus/product-experience-0.9` (`093c692`).
+
+### Distribuição e Empacotamento
+- Padronizados `productName` e título da janela como `RSend` (`RSend.app`), versão `0.9.1` sincronizada em `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `src-tauri/tauri.conf.json` e na interface; preservado `identifier: com.rive.transfer.beta` para manter configurações e histórico da 0.9.
+- Criado `scripts/prepare-rclone.sh` para preparação reproduzível do sidecar `rclone v1.76.0` e licença MIT (`COPYING`) a partir do GitHub Releases oficial com verificação SHA-256 (sem dependência de Homebrew).
+- Atualizados `scripts/dmg.sh` (com suporte opcional a `APPLE_SIGNING_IDENTITY`) e `scripts/verify-dmg.sh` (valida `RSend.app`, versão `0.9.1`, `LSMinimumSystemVersion = 14.0`, sidecar `arm64` `v1.76.0`, licença e ausência de `rclone.conf`/tokens/caminhos pessoais).
+- Reduzido `minimumSystemVersion` de `26.0` para `14.0` (macOS Sonoma) com justificativa técnica documentada em `docs/RELEASE_0.9.1.md`.
+- Resolução do sidecar em `src-tauri/src/live.rs` desacoplada do nome do executável principal dentro de `Contents/MacOS` e aplicada também em `get_engine_diagnostics`.
+
+### Primeira Experiência, Correções do Mac Real e Confiabilidade
+- Corrigido `reconnect_drive` em `src-tauri/src/live/auth.rs` (removida flag inválida `--no-output` e adicionado `--auto-confirm` compatível com `rclone v1.76.0`); classificação sanitizada de erros de login (sem internet, porta ocupada, acesso negado) sem nunca expor tokens.
+- Validado funcionamento com `rclone.conf` inexistente ou vazio; `Onboarding.tsx` atualizado para permitir escolher conta existente ou conectar uma nova diretamente na etapa 2.
+- `local_volumes`: filtrados `Recovery`, `Preboot`, `VM`, `Update`, `Macintosh HD - Data`, snapshots `com.apple.*` e roles auxiliares APFS via `diskutil info` no macOS.
+- Explorador (`browser.ts`, `Panel.tsx`, `Settings.tsx`): arquivos ocultos/sistema (`.DS_Store`, `.localized`, etc.) ocultos por padrão apenas na visualização, com alternância no rodapé, menu de contexto e Configurações → Geral, sem alterar o conteúdo de cópias.
+- Velocidades adaptativas (`B/s`, `KB/s`, `MB/s`, `GB/s` e `bps`/`Kbps`/`Mbps`/`Gbps`) em `format.ts`, `Transfers.tsx`, `Live.tsx` e `SpeedChart.tsx`, diferenciando ausência de amostra (`Sem amostra`) de velocidade medida.
+- Tela de Contas (`live.rs`, `Accounts.tsx`): consultas movidas para `spawn_blocking` com timeouts curtos (15s/10s + failsafe 25s no frontend), atualização independente por conta e botão `Tentar novamente` individual.
+- Simplificação de textos técnicos (removido `EWMA` do gráfico e reduzidos jargões na UI principal) e identificação clara de builds de desenvolvimento (`DEV`) na barra superior, barra lateral e Sobre.
+- `failure()` ampliado para disco cheio, SSD desconectado/erro de I/O, cota do Google Drive esgotada, limite de taxa, rede interrompida, permissão negada e item indisponível.
+
+### Documentação e Testes
+- Adicionados `docs/RELEASE_0.9.1.md`, `docs/BETA_TESTING.md` e `docs/WINDOWS_READINESS.md`.
+- Adicionados testes Rust (56 passing) e `src/test/distribution-091.test.tsx` (Vitest: 9 arquivos, 56 testes passando).
+
 ## [Unreleased — `manus/product-experience-0.9`]
 
 Missão **0.9 Product Experience**: acabamento e uso da interface real (Tauri), sem novos motores, sem benchmarks e sem alterar parâmetros de desempenho. Base: `skydive/rsend-beta-engine` (PR #2), que mantém o rclone padrão como motor recomendado.

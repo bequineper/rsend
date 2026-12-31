@@ -210,16 +210,15 @@ export function Performance({
           {diag && (
             <div className="rs-qnotice">
               <span>
-                RAM detectada:{" "}
-                {(diag.memory.totalBytes / 1024 ** 3).toFixed(1)} GiB · Orçamento
-                seguro de buffers:{" "}
+                Memória do computador:{" "}
+                {(diag.memory.totalBytes / 1024 ** 3).toFixed(1)} GiB · Limite
+                seguro de memória:{" "}
                 {currentMode === "economic"
                   ? diag.economicBudgetMib
                   : currentMode === "max_performance"
                     ? diag.maxPerformanceBudgetMib
                     : diag.automaticBudgetMib}{" "}
                 MiB
-                {diag.rcloneVersion ? ` · rclone ${diag.rcloneVersion}` : ""}
               </span>
             </div>
           )}
@@ -262,7 +261,7 @@ export function Performance({
             </select>
           </label>
           <p>
-            No modo Automático, o RSend prioriza o rclone padrão com proteção contra sobrescrita. Rclone otimizado e Rust nativo experimental podem ser escolhidos no modo avançado; o seletor ainda não é treinado por benchmark.
+            No modo Automático, o RSend prioriza o rclone padrão com proteção contra sobrescrita. Opções experimentais ficam disponíveis na aba Avançado.
           </p>
         </>
       ) : (

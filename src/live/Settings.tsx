@@ -25,9 +25,12 @@ interface Props {
   macBase: string;
   rcloneVersion?: string;
   appVersion?: string;
+  isDev?: boolean;
   locked: boolean;
   showBadge: boolean;
   onShowBadge: (value: boolean) => void;
+  showHidden: boolean;
+  onShowHidden: (value: boolean) => void;
   onPickFolder: () => void;
   onReopenIntro: () => void;
   onOpenAccounts: () => void;
@@ -41,9 +44,12 @@ export function Settings({
   macBase,
   rcloneVersion,
   appVersion,
+  isDev,
   locked,
   showBadge,
   onShowBadge,
+  showHidden,
+  onShowHidden,
   onPickFolder,
   onReopenIntro,
   onOpenAccounts,
@@ -103,6 +109,21 @@ export function Settings({
                 Ver introdução novamente
               </button>
             </div>
+            <label className="rs-setting rs-setting-toggle">
+              <div>
+                <strong>Mostrar arquivos ocultos no Explorador</strong>
+                <p>
+                  Por padrão, arquivos de sistema como .DS_Store e .localized ficam ocultos apenas
+                  na visualização. Pastas copiadas mantêm seu conteúdo intacto.
+                </p>
+              </div>
+              <input
+                type="checkbox"
+                aria-label="Mostrar arquivos ocultos no Explorador"
+                checked={showHidden}
+                onChange={(e) => onShowHidden(e.target.checked)}
+              />
+            </label>
             <p className="rs-note">
               Os ajustes ficam neste Mac. A fila mantém os ajustes originais de cada lote.
             </p>
@@ -120,7 +141,7 @@ export function Settings({
               <Users size={14} /> Abrir contas e volumes
             </button>
             <p className="rs-note">
-              O RSend não remove conexões do rclone e nunca mostra tokens de acesso.
+              O RSend não remove contas configuradas e nunca exibe credenciais de acesso.
             </p>
           </section>
         )}
@@ -186,8 +207,11 @@ export function Settings({
             <p>Explorador de transferências para videomakers da RIVE.</p>
             <dl className="rs-about-grid">
               <dt>Versão</dt>
-              <dd>{appVersion || "—"}</dd>
-              <dt>rclone</dt>
+              <dd>
+                {appVersion || "0.9.1"}
+                {isDev ? " · Desenvolvimento" : ""}
+              </dd>
+              <dt>Motor interno</dt>
               <dd>{rcloneVersion || "Não encontrado"}</dd>
             </dl>
             <p className="rs-note">

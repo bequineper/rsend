@@ -60,8 +60,8 @@ export function ConnectDrive({
         <h2>{reconnect ? `Reconectar “${reconnect}”` : "Conectar Google Drive"}</h2>
         {reconnect ? (
           <p>
-            O RSend vai abrir o Google no navegador para renovar a autorização desta conexão. A
-            configuração do rclone não é alterada.
+            O RSend vai abrir o Google no navegador para renovar a autorização desta conta. Suas
+            outras contas e ajustes não são alterados.
           </p>
         ) : (
           <label className="rs-login-label">
@@ -85,8 +85,8 @@ export function ConnectDrive({
           acesso para listar e copiar arquivos.
         </p>
         <p>
-          O rclone guarda a autorização neste Mac. Não digite sua senha aqui.
-          Use um nome novo para cada conexão.
+          A autorização fica salva apenas neste computador. Não digite sua senha aqui.
+          Use um nome novo para cada conta.
         </p>
         {waiting && (
           <p role="status" className="rs-qnotice">

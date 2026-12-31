@@ -1,3 +1,4 @@
+import { formatBitsRate } from "../utils/format";
 import type { SpeedSample } from "./browser";
 
 export function SpeedChart({ samples }: { samples?: SpeedSample[] }) {
@@ -12,7 +13,7 @@ export function SpeedChart({ samples }: { samples?: SpeedSample[] }) {
     1,
     ...samples.map((s) => Math.max(s.instantBps, s.ewmaBps)),
   );
-  const maxMbps = (maxBps * 8) / 1e6;
+  const maxRateLabel = formatBitsRate(maxBps);
 
   const xFor = (idx: number) =>
     padX + (idx / (samples.length - 1)) * (width - padX * 2);
@@ -32,17 +33,16 @@ export function SpeedChart({ samples }: { samples?: SpeedSample[] }) {
   return (
     <div className="rs-chart-box" aria-label="Gráfico de velocidade em tempo real">
       <div className="rs-chart-head">
-        <span>Velocidade ao longo do tempo (EWMA verde-limão · instantânea tracejada)</span>
+        <span>Velocidade ao longo do tempo (média suavizada · instantânea tracejada)</span>
         <strong>
-          Topo: {maxMbps.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} Mbps ·{" "}
-          {last.activeConnections} fluxo(s)
+          Topo: {maxRateLabel} · {last.activeConnections} fluxo(s)
         </strong>
       </div>
       <svg
         viewBox={`0 0 ${width} ${height}`}
         className="rs-chart-svg"
         role="img"
-        aria-label={`Velocidade máxima observada no gráfico: ${maxMbps.toFixed(1)} Mbps`}
+        aria-label={`Velocidade máxima observada no gráfico: ${maxRateLabel}`}
       >
         <line
           x1={padX}

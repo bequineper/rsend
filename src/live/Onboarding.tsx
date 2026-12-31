@@ -27,14 +27,25 @@ export function resetOnboarding() {
 
 interface Props {
   drives: string[];
+  selectedDrive?: string;
   macBase: string;
   locked: boolean;
   onFinish: () => void;
   onPickFolder: () => void;
   onConnectDrive: () => void;
+  onSelectDrive?: (drive: string) => void;
 }
 
-export function Onboarding({ drives, macBase, locked, onFinish, onPickFolder, onConnectDrive }: Props) {
+export function Onboarding({
+  drives,
+  selectedDrive,
+  macBase,
+  locked,
+  onFinish,
+  onPickFolder,
+  onConnectDrive,
+  onSelectDrive,
+}: Props) {
   const [step, setStep] = useState(0);
   const steps = ["Boas-vindas", "Google Drive", "Pasta do Mac", "Transferir"];
   const hasDrive = drives.length > 0;
@@ -85,13 +96,39 @@ export function Onboarding({ drives, macBase, locked, onFinish, onPickFolder, on
           <>
             <h2>Conecte o Google Drive</h2>
             <p>
-              A autorização é feita no navegador e fica guardada no rclone deste Mac. O RSend não
-              guarda sua senha.
+              A autorização é feita no navegador do Google e fica salva apenas neste computador. O
+              RSend nunca guarda sua senha.
             </p>
             {hasDrive ? (
-              <p role="status" className="rs-qnotice">
-                Conexões disponíveis: {drives.join(", ")}.
-              </p>
+              <div className="rs-onb-drives">
+                <p role="status" className="rs-note">
+                  Escolha uma conta existente para começar ou conecte uma nova conta Google:
+                </p>
+                <div className="rs-presets" role="group" aria-label="Contas Google Drive disponíveis">
+                  {drives.map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      className={selectedDrive === d ? "rs-action" : "rs-secondary"}
+                      aria-pressed={selectedDrive === d}
+                      disabled={locked}
+                      onClick={() => onSelectDrive?.(d)}
+                    >
+                      <Cloud size={14} /> {d}
+                    </button>
+                  ))}
+                </div>
+                <div>
+                  <button
+                    type="button"
+                    className="rs-secondary"
+                    disabled={locked}
+                    onClick={onConnectDrive}
+                  >
+                    Conectar outra conta
+                  </button>
+                </div>
+              </div>
             ) : (
               <button className="rs-action" disabled={locked} onClick={onConnectDrive}>
                 Conectar Google Drive
