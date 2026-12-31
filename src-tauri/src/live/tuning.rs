@@ -13,6 +13,14 @@ pub(super) struct Tuning {
     retries: u8,
     fast_list: bool,
     resume: bool,
+    #[serde(default)]
+    mode: Option<resource::PerformanceMode>,
+    #[serde(default)]
+    engine: Option<selector::EngineKind>,
+    #[serde(default)]
+    protocol: Option<native_download::HttpProtocol>,
+    #[serde(default)]
+    adaptive: Option<bool>,
 }
 
 impl Tuning {
@@ -30,8 +38,33 @@ impl Tuning {
     pub(super) fn resume(&self) -> bool {
         self.resume
     }
+    pub(super) fn mode(&self) -> resource::PerformanceMode {
+        self.mode.unwrap_or(resource::PerformanceMode::Automatic)
+    }
+    pub(super) fn engine(&self) -> selector::EngineKind {
+        self.engine.unwrap_or(selector::EngineKind::Auto)
+    }
+    pub(super) fn protocol(&self) -> native_download::HttpProtocol {
+        self.protocol
+            .unwrap_or(native_download::HttpProtocol::Http1Only)
+    }
+    pub(super) fn adaptive(&self) -> bool {
+        self.adaptive.unwrap_or(true)
+    }
     pub(super) fn buffer(&self) -> u16 {
         self.buffer
+    }
+    pub(super) fn streams(&self) -> u8 {
+        self.streams
+    }
+    pub(super) fn upload_chunk(&self) -> u16 {
+        self.upload_chunk
+    }
+    pub(super) fn download_chunk(&self) -> u16 {
+        self.download_chunk
+    }
+    pub(super) fn memory(&self) -> u16 {
+        self.memory
     }
 }
 
@@ -85,6 +118,34 @@ pub(super) fn settings(r: &Request, files: usize) -> (RcloneProfile, Vec<String>
     }
     extra.push(format!("--retries={retries}"));
     extra.push(format!("--max-buffer-memory={memory}M"));
+    let use_legacy = r
+        .tuning
+        .as_ref()
+        .is_some_and(|t| t.engine() == selector::EngineKind::RcloneLegacy);
+    if !use_legacy {
+        let mode = r
+            .tuning
+            .as_ref()
+            .map_or(resource::PerformanceMode::Automatic, Tuning::mode);
+        let (pacer_sleep, pacer_burst) = match mode {
+            resource::PerformanceMode::Economic => (100, 100),
+            resource::PerformanceMode::MaxPerformance => (10, 300),
+            _ => (25, 200),
+        };
+        extra.push("--use-mmap".into());
+        extra.push("--low-level-retries=10".into());
+        extra.push(format!("--drive-pacer-min-sleep={pacer_sleep}ms"));
+        extra.push(format!("--drive-pacer-burst={pacer_burst}"));
+        let proto = r
+            .tuning
+            .as_ref()
+            .map_or(native_download::HttpProtocol::Http1Only, Tuning::protocol);
+        if proto == native_download::HttpProtocol::Http2PriorKnowledge {
+            extra.push("--drive-disable-http2=false".into());
+        } else {
+            extra.push("--drive-disable-http2".into());
+        }
+    }
     (p, extra)
 }
 
@@ -113,6 +174,10 @@ mod tests {
                 retries: 3,
                 fast_list: true,
                 resume: false,
+                mode: None,
+                engine: None,
+                protocol: None,
+                adaptive: None,
             }),
         };
         assert!(r.tuning.as_ref().unwrap().valid());

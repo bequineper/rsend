@@ -1,0 +1,59 @@
+# Status do Projeto — RSend Performance Engine v2
+
+Este documento existe para que qualquer engenheiro ou agente de IA continue o trabalho imediatamente sem precisar ler o histórico da conversa anterior.
+
+## 1. Identificação do Repositório e Branch
+- **Repositório**: `https://github.com/bequineper/rsend`
+- **Branch de trabalho**: `manus/performance-engine-v2` (baseada em `main` @ `0192fe1`, RSend `0.6.0`)
+- **Política de Git**: nunca alterar diretamente `main`, nunca fazer merge automático, nunca usar `force push`.
+
+## 2. Estado Geral das Fases
+| Fase | Escopo | Estado |
+| :--- | :--- | :--- |
+| Fase I | Pesquisa internacional (Google Drive API, HTTP/1.1 vs HTTP/2/3, rclone interno, motores Rust/Go/C++) | **Concluída** (`docs/PERFORMANCE_RESEARCH.md`) |
+| Fase II | Auditoria, instrumentação (`metrics.rs`), orçamento global 8 GB RAM (`resource.rs`) e revisão `rclone` | **Concluída** |
+| Fase III | Motor nativo Rust de download segmentado com *dynamic tail splitting* e retomada por intervalos (`native_download.rs`) | **Concluída e testada (simulação)** |
+| Fase IV | Motor nativo Rust de upload resumível com double-buffering + SHA-256 inline (`native_upload.rs`) | **Concluída e testada (simulação)** |
+| Fase V | Adaptive Performance Engine (`adaptive.rs`: EWMA + Hill Climbing + AIMD + aprendizado local) + `rclone_opt.rs` + `selector.rs` | **Concluída e testada** |
+| Fase VI | Simulador HTTP local (`net_sim.rs`), Performance Lab (`perf_lab.rs` + UI `PerformanceLab.tsx`) e CLI `rsend-bench` + matriz 33 cenários | **Concluída e executada** |
+| Fase VII | Perfis claros na UI, gráfico de velocidade SVG em tempo real (`SpeedChart.tsx`), telemetria real, docs e PR | **Concluída** |
+
+## 3. Funcionalidades Concluídas e Validadas
+- **Backend Rust (`src-tauri/src/live/`)**:
+  - `metrics.rs`: medição separada de goodput, perceived throughput, mediana, pico, TTFB, tempo de verificação e amostras a 1 Hz (`SpeedSample`).
+  - `resource.rs`: detecção real de RAM do SO e `MemoryGovernor` com semáforo de backpressure calibrado para máquinas de 8 GB RAM (Automático 256 MiB, Máximo 384 MiB, Econômico 128 MiB).
+  - `adaptive.rs`: controlador determinístico EWMA (`tau=4s/20s`) + Hill Climbing (ganho `>= 4%`, slow-start inicial em `1,2 s` de janela de sonda) + AIMD defensivo em `429`/`5xx`/pressão de memória + persistência local sanitizada.
+  - `native_download.rs`: download multi-stream HTTP/1.1 e HTTP/2 com *dynamic tail splitting*, pré-alocação + `write_all_at`, retomada multi-stream via `IntervalSet`, fallback seguro em `HTTP 200`, detecção de mutação remota (`ETag`/Content-Range) e validação SHA-256/MD5 antes de publicar sem sobrescrita.
+  - `native_upload.rs`: upload resumível compatível com Google Drive API v3 com double-buffering, SHA-256 inline de 1 passagem (`verify_ms = 0`), recuperação de `308` parcial, `429`/`503` e expiração `410`.
+  - `rclone_opt.rs`: perfis otimizados (`--disable-http2`, `--use-mmap`, `--drive-pacer-min-sleep`, `--drive-pacer-burst`, proteção de memória em `v1.76.0`) e `RcloneDaemon` autenticado local em `127.0.0.1` com desligamento seguro no `Drop`.
+  - `selector.rs`: seleção híbrida de motores com fallback seguro.
+  - `net_sim.rs` e `perf_lab.rs` + `src-tauri/src/bin/rsend-bench.rs`: simulador HTTP local e Performance Lab com exportação sanitizada JSON/CSV.
+  - `clone.rs` e `Live.tsx`: suporte revisado para `rclone v1.75.2` e `v1.76.0`.
+- **Frontend React/TypeScript (`src/live/`)**:
+  - `Performance.tsx`: seletor de perfis (`Automático`, `Desempenho Máximo`, `Econômico`), banner de diagnóstico real de RAM (`get_engine_diagnostics`), e controles avançados de Motor, Protocolo HTTP e Controlador Adaptativo.
+  - `PerformanceLab.tsx`: suítes Rápida/Completa/Personalizada com consentimento explícito obrigatório, cancelamento, tabela com classificação de medição e exportação JSON/CSV.
+  - `SpeedChart.tsx` e `Live.tsx`: gráfico SVG leve de velocidade (EWMA + instantânea) e cartões de telemetria real (motor, protocolo, conexões ativas, buffers/pico de RAM, retries/429, saturação).
+
+## 4. Funcionalidades Experimentais ou Pendentes de Validação Real
+- **Integração direta de OAuth2 do motor nativo com conta Google Drive real**: os motores `native_download.rs` e `native_upload.rs` estão 100% implementados e testados contra o protocolo real da Google Drive API v3 simulado em `net_sim.rs`, mas a transferência ativa do `live.rs` contra contas reais ainda utiliza `rclone` otimizado como caminho principal estável (com telemetria enriquecida e fallback seguro), aguardando validação em MacBook Air M2 real para ativação por padrão do motor nativo sobre o token OAuth do usuário.
+- **Execução em macOS / Apple Silicon (MacBook Air M2, 8 GB RAM) e Google Drive real**: **Ainda não verificado** (este ambiente de desenvolvimento é Linux `arm64` isolado, sem acesso à conta Google do proprietário).
+
+## 5. Testes Executados (Última Validação)
+- `npx tsc --noEmit`: **OK (0 erros)**.
+- `npx vitest run`: **7/7 arquivos, 34/34 testes passando**.
+- `npm run build`: **OK (build de produção em 379 ms)**.
+- `cargo test --locked --manifest-path src-tauri/Cargo.toml`: **47 passed, 0 failed, 1 ignored** (`real_upload_resume`, que exige benchmark real autorizado).
+- `cargo clippy --manifest-path src-tauri/Cargo.toml`: **OK (0 erros, 0 warnings)**.
+- `rsend-bench --release --suite full`: **33/33 cenários concluídos com `integrity_ok=true`**.
+
+## 6. Decisões Negativas e Experimentos Sem Ganho (Não Repetir!)
+1. **Concorrência excessiva (32 fluxos em 1 arquivo)**: causou regressão de `-7,9%` em goodput na simulação (241,32 vs 261,95 Mbps em 16 fluxos) consumindo `4×` mais RAM que 8 fluxos — reproduzindo a regressão de `-23,8%` medida pelo proprietário no Google Drive real. Manter teto padrão `<= 16` no modo Automático.
+2. **Upload paralelo de partes do mesmo arquivo no Google Drive**: impossível pela API v3 sem fragmentar o arquivo em múltiplos objetos (proibido pelos requisitos) ou introduzir servidor intermediário (proibido). O ganho em upload deve vir de double-buffering + SHA-256 inline + blocos de 16–64 MiB + paralelismo entre arquivos.
+3. **Rampa adaptativa lenta (`initial = 2`, `probe_window = 3 s`)**: desperdiçou 40–60% da banda em arquivos de 16–48 MiB na execução v1; substituída na v2 por `initial = 4`, `probe_window = 1,2 s` e passo *slow-start* (`+4`), gerando ganhos de `+57%` a `+110%`.
+4. **Otimizações de `rclone` em benchmark de disco local puro**: sem rede/API, `--use-mmap` e mais workers empatam com o `rclone` padrão (~4% de variância em 105–110 ms). Não usar cópia local em disco para calibrar flags HTTP do Google Drive.
+
+## 7. Próximas Ações Recomendadas
+1. Revisar e aprovar o Pull Request da branch `manus/performance-engine-v2` após testes no MacBook Air M2.
+2. Executar o protocolo de validação em Google Drive real (`docs/TESTING.md` §4) e preencher a tabela real em `docs/BENCHMARKS.md`.
+3. Conectar a renovação de token OAuth2 para habilitar o motor nativo Rust diretamente em arquivos grandes individuais do Google Drive real (preservando fallback para `rclone` otimizado).
+4. Integrar `RcloneDaemon` (`rclone rcd`) nas listagens do Explorador para reduzir latência de navegação em pastas extensas.

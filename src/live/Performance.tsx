@@ -1,4 +1,15 @@
-import { defaults, limits, type Preferences, type Tuning } from "./tuning";
+import {
+  defaults,
+  limits,
+  type EngineKind,
+  type HttpProtocol,
+  type PerformanceMode,
+  type Preferences,
+  type Tuning,
+} from "./tuning";
+import type { EngineDiagnostics } from "./browser";
+import { invoke } from "@tauri-apps/api/core";
+import { useEffect, useState } from "react";
 import { Gauge, ArrowUp, ArrowDown } from "lucide-react";
 
 type ControlProps = {
@@ -78,6 +89,72 @@ export function Performance({
   const tune = (patch: Partial<Tuning>) =>
     update({ tuning: { ...t, ...patch } });
   const cap = limits(p);
+  const currentMode: PerformanceMode = p.advanced
+    ? "custom"
+    : (t.mode ?? "automatic");
+  const [diag, setDiag] = useState<EngineDiagnostics>();
+  useEffect(() => {
+    let active = true;
+    invoke<EngineDiagnostics>("get_engine_diagnostics")
+      .then((res) => {
+        if (active) setDiag(res);
+      })
+      .catch(() => {
+        /* Fora do runtime Tauri */
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  function selectProfile(mode: Exclude<PerformanceMode, "custom">) {
+    if (mode === "economic") {
+      change({
+        ...p,
+        advanced: false,
+        parallel: 4,
+        downloads: 4,
+        tuning: {
+          ...t,
+          mode: "economic",
+          streams: 4,
+          memory: 256,
+          uploadChunk: 16,
+          adaptive: true,
+        },
+      });
+    } else if (mode === "max_performance") {
+      change({
+        ...p,
+        advanced: false,
+        parallel: 16,
+        downloads: 16,
+        tuning: {
+          ...t,
+          mode: "max_performance",
+          streams: 16,
+          memory: 512,
+          uploadChunk: 64,
+          adaptive: true,
+        },
+      });
+    } else {
+      change({
+        ...p,
+        advanced: false,
+        parallel: 8,
+        downloads: 8,
+        tuning: {
+          ...t,
+          mode: "automatic",
+          streams: 8,
+          memory: 512,
+          uploadChunk: 32,
+          adaptive: true,
+        },
+      });
+    }
+  }
   return (
     <section className="rs-card rs-perf">
       <div className="rs-line">
@@ -105,6 +182,47 @@ export function Performance({
       </div>
       {!p.advanced ? (
         <>
+          <div className="rs-presets" role="group" aria-label="Perfil de desempenho">
+            <button
+              className={currentMode === "automatic" ? "rs-action" : "rs-secondary"}
+              aria-pressed={currentMode === "automatic"}
+              onClick={() => selectProfile("automatic")}
+            >
+              Automático (Recomendado)
+            </button>
+            <button
+              className={
+                currentMode === "max_performance" ? "rs-action" : "rs-secondary"
+              }
+              aria-pressed={currentMode === "max_performance"}
+              onClick={() => selectProfile("max_performance")}
+            >
+              Desempenho Máximo
+            </button>
+            <button
+              className={currentMode === "economic" ? "rs-action" : "rs-secondary"}
+              aria-pressed={currentMode === "economic"}
+              onClick={() => selectProfile("economic")}
+            >
+              Econômico (8 GB RAM)
+            </button>
+          </div>
+          {diag && (
+            <div className="rs-qnotice">
+              <span>
+                RAM detectada:{" "}
+                {(diag.memory.totalBytes / 1024 ** 3).toFixed(1)} GiB · Orçamento
+                seguro de buffers:{" "}
+                {currentMode === "economic"
+                  ? diag.economicBudgetMib
+                  : currentMode === "max_performance"
+                    ? diag.maxPerformanceBudgetMib
+                    : diag.automaticBudgetMib}{" "}
+                MiB
+                {diag.rcloneVersion ? ` · rclone ${diag.rcloneVersion}` : ""}
+              </span>
+            </div>
+          )}
           <Control
             title="Arquivos simultâneos"
             value={p.parallel}
@@ -144,10 +262,7 @@ export function Performance({
             </select>
           </label>
           <p>
-            O RSend ajusta os buffers e as conexões ao lote. Para um download
-            individual a partir de 64 MiB com MD5, prioriza a retomada por byte.
-            Para usar várias conexões nesse caso, desative a retomada no modo
-            avançado.
+            No modo Automático, o RSend prioriza o rclone padrão com proteção contra sobrescrita. Rclone otimizado e Rust nativo experimental podem ser escolhidos no modo avançado; o seletor ainda não é treinado por benchmark.
           </p>
         </>
       ) : (
@@ -289,14 +404,69 @@ export function Performance({
               checked={t.resume}
               onChange={(e) => tune({ resume: e.target.checked })}
             />
-            Priorizar retomada por byte em transferências individuais
+            Priorizar retomada por byte (Legado ou Rust experimental)
           </label>
           <p>
             {t.resume
-              ? "Um arquivo avulso de 64 MiB ou mais com MD5 usa uma conexão e mantém o parcial ao cancelar."
+              ? "No motor nativo Rust, arquivos grandes avulsos no Drive mantêm retomada por mapa de intervalos mesmo em múltiplos fluxos e verificam SHA-256/MD5 antes de publicar."
               : "O download paralelo recomeça do início após cancelamento. Parciais de sessões anteriores permanecem no disco."}{" "}
-            O envio retomável usa a sessão do Google para arquivos avulsos a partir de 64 MiB, com banda livre e retomada ativa. O cancelamento aguarda a resposta do bloco em curso.
+            Automático, Puro e Otimizado usam rclone sem retomada própria por byte; selecione Legado ou Rust experimental para arquivos elegíveis. No Rust experimental, o envio retomável em pipeline usa double-buffering com cálculo de SHA-256 na primeira passagem e recuperação automática de sessões 308/410.
           </p>
+          <div className="rs-perf-grid">
+            <div>
+              <h3>Motor e protocolo</h3>
+              <label className="rs-line">
+                Motor de transferência
+                <select
+                  aria-label="Motor de transferência"
+                  className="rs-right"
+                  value={t.engine ?? "auto"}
+                  onChange={(e) =>
+                    tune({ engine: e.target.value as EngineKind })
+                  }
+                >
+                  <option value="auto">Automático (Rclone padrão)</option>
+                  <option value="rclone_pure">Rclone Puro</option>
+              <option value="native_rust">Motor Nativo Rust (experimental)</option>
+                  <option value="rclone_optimized">rclone otimizado</option>
+                  <option value="rclone_legacy">rclone legado (comparação)</option>
+                </select>
+              </label>
+              <label className="rs-line">
+                Protocolo HTTP
+                <select
+                  aria-label="Protocolo HTTP"
+                  className="rs-right"
+                  value={t.protocol ?? "http1_only"}
+                  onChange={(e) =>
+                    tune({ protocol: e.target.value as HttpProtocol })
+                  }
+                >
+                  <option value="http1_only">HTTP/1.1 (Padrão Google Drive)</option>
+                  <option value="http2_prior_knowledge">
+                    HTTP/2 (Comparação A/B)
+                  </option>
+                  <option value="auto">Automático</option>
+                </select>
+              </label>
+            </div>
+            <div>
+              <h3>Controle adaptativo</h3>
+              <label className="rs-line">
+                <input
+                  type="checkbox"
+                  checked={t.adaptive ?? true}
+                  onChange={(e) => tune({ adaptive: e.target.checked })}
+                />
+                Ajuste adaptativo automático (EWMA + Hill Climbing + AIMD)
+              </label>
+              <p>
+                Aumenta conexões apenas quando há ganho real &ge; 4%, detecta
+                saturação e reduz carga automaticamente diante de HTTP 429, 5xx
+                ou pressão de RAM.
+              </p>
+            </div>
+          </div>
           <div className="rs-perf-grid">
             <div>
               <h3>Memória</h3>

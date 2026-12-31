@@ -4,6 +4,7 @@ version = "0.6.0"
 description = "RSend • Transferência de arquivos da RIVE"
 authors = ["RIVE"]
 edition = "2024"
+default-run = "rsend"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -25,8 +26,15 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 libc = "0.2"
 tempfile = "3"
-reqwest = { version = "0.13", default-features = false, features = ["blocking", "native-tls", "json"] }
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "native-tls", "json", "http2", "stream"] }
 sha2 = "0.11"
+md-5 = "0.11"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net", "io-util", "macros"] }
+bytes = "1"
+futures-util = "0.3"
+hyper = { version = "1", features = ["http1", "http2", "server"] }
+hyper-util = { version = "0.1", features = ["tokio", "http1", "http2", "server-auto"] }
+http-body-util = "0.1"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
@@ -36,3 +44,9 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+[features]
+benchmark-cli = []
+[[bin]]
+name = "rsend-benchmark"
+path = "src/bin/rsend-benchmark.rs"
+required-features = ["benchmark-cli"]

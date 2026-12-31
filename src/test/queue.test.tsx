@@ -507,7 +507,8 @@ describe("RSend Fase 3 — Live Queue Integration", () => {
 
     fireEvent.click(reprocessButton);
     const modal = within(screen.getByRole("dialog"));
-    expect(modal.getByText(/--checksum e --immutable/)).toBeInTheDocument();
+    expect(modal.getByText(/--checksum --immutable/)).toBeInTheDocument();
+    expect(modal.getByText(/Automático, Puro e Otimizado reprocessam via rclone/)).toBeInTheDocument();
     expect(modal.getByText("Brutos")).toBeInTheDocument();
     fireEvent.click(modal.getByText("Confirmar reprocessamento"));
 

@@ -1,3 +1,16 @@
+export type PerformanceMode =
+  | "automatic"
+  | "max_performance"
+  | "economic"
+  | "custom";
+export type EngineKind =
+  | "auto"
+  | "rclone_pure"
+  | "native_rust"
+  | "rclone_optimized"
+  | "rclone_legacy";
+export type HttpProtocol = "http1_only" | "http2_prior_knowledge" | "auto";
+
 export interface Tuning {
   streams: number;
   checkers: number;
@@ -9,6 +22,10 @@ export interface Tuning {
   retries: number;
   fastList: boolean;
   resume: boolean;
+  mode?: PerformanceMode;
+  engine?: EngineKind;
+  protocol?: HttpProtocol;
+  adaptive?: boolean;
 }
 export interface Preferences {
   parallel: number;
@@ -42,11 +59,43 @@ const integer = (v: unknown, min: number, max: number) =>
   typeof v === "number" && Number.isInteger(v) && v >= min && v <= max;
 const power = (v: number, min: number, max: number) =>
   integer(v, min, max) && (v & (v - 1)) === 0;
+const validModes = new Set<PerformanceMode>([
+  "automatic",
+  "max_performance",
+  "economic",
+  "custom",
+]);
+const validEngines = new Set<EngineKind>([
+  "auto",
+  "rclone_pure",
+  "native_rust",
+  "rclone_optimized",
+  "rclone_legacy",
+]);
+const validProtocols = new Set<HttpProtocol>([
+  "http1_only",
+  "http2_prior_knowledge",
+  "auto",
+]);
+const allowedTuningKeys = new Set([
+  ...Object.keys(defaults.tuning),
+  "mode",
+  "engine",
+  "protocol",
+  "adaptive",
+]);
+
 export function validTuning(value: unknown): value is Tuning {
   if (!value || typeof value !== "object") return false;
   const v = value as Tuning;
+  const keys = Object.keys(v);
+  if (
+    keys.length < Object.keys(defaults.tuning).length ||
+    keys.some((k) => !allowedTuningKeys.has(k))
+  ) {
+    return false;
+  }
   return (
-    Object.keys(v).length === Object.keys(defaults.tuning).length &&
     integer(v.streams, 1, 32) &&
     integer(v.checkers, 1, 64) &&
     integer(v.retries, 1, 10) &&
@@ -56,7 +105,11 @@ export function validTuning(value: unknown): value is Tuning {
     power(v.cutoff, 8, 1024) &&
     power(v.memory, 128, 8192) &&
     typeof v.fastList === "boolean" &&
-    typeof v.resume === "boolean"
+    typeof v.resume === "boolean" &&
+    (v.mode === undefined || validModes.has(v.mode)) &&
+    (v.engine === undefined || validEngines.has(v.engine)) &&
+    (v.protocol === undefined || validProtocols.has(v.protocol)) &&
+    (v.adaptive === undefined || typeof v.adaptive === "boolean")
   );
 }
 export function loadPreferences(): Preferences {
