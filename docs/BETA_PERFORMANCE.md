@@ -26,3 +26,19 @@ A documentação do rclone descreve cutoff padrão de 256 MiB e 4 streams para d
 
 ## Upload em blocos
 A documentação do rclone fixa os padrões atuais de cutoff e chunk de upload em 8 MiB; chunks maiores podem aumentar o throughput, mas cada bloco é mantido em memória por transferência. Isso não explica por si só a diferença no download. Fonte: https://rclone.org/drive/#drive-chunk-size
+
+## Etapa 1 real — 31 dezembro 2026
+Uma rodada exploratória na conexão RSend Testes, com CLI Release arm64 e rclone v1.75.2, arquivo aleatório de 500.000.000 bytes, mesmo disco, sandbox novo e ordem inversa entre upload e download. Valores são tamanho nominal dividido pelo tempo de parede; não são médias nem garantias.
+
+| Motor | Upload Mbps (s) | Download Mbps (s) | SHA-256 do retorno |
+|---|---:|---:|---|
+| Rclone Puro | 43,58 (91,79) | 193,17 (20,71) | OK |
+| Rclone Otimizado | 33,99 (117,67) | 153,14 (26,12) | OK |
+| Rust nativo | 32,36 (123,60) | 113,41 (35,27) | OK |
+| Rust adaptativo | 39,60 (101,01) | 131,06 (30,52) | OK |
+
+Os quatro uploads e quatro retornos terminaram sem fallback; cada retorno coincidiu com o SHA-256 da origem. Isso verificou os quatro uploads por leitura de volta. Os arquivos sintéticos e o journal local foram preservados. Não foram usados arquivos pessoais nem limpeza remota.
+O download direto pelo terminal foi interrompido pelo limite conservador de 4,7 GB de contadores agregados de interface; não há resultado válido nem SHA-256 para esse baseline. O código então registrou motivo genérico "traffic threshold or timeout"; o timeout era de 1.800 s e a interrupção ocorreu em segundos. O total exato no momento da parada não foi registrado. Os contadores incluem overhead e tráfego alheio; são amostrados e não medem só payload.
+O binário medido de Puro ainda passava contimeout 12s, timeout 60s e low-level-retries 3. A correção posterior remove esses overrides do caminho Puro/Auto, mas o novo binário não foi medido nesta etapa. A telemetria completedBytes do CLI medido reportou zero incorretamente; o cálculo da tabela usa o tamanho conhecido e wallSeconds, não esse campo. A correção posterior soma os bytes do último grupo.
+O SHA-256 externo do script ocorre após o tempo medido; o Rust inclui verificação interna no tempo (1,693 s nativo e 2,336 s adaptativo). A comparação de pontas não é perfeitamente simétrica. Uma rodada, ordem temporal e rede variável impedem atribuir causa ou afirmar paridade com o terminal. O Auto permanece conservador; não é seletor treinado. Alternativas de terceiros não foram medidas.
+Para investigar os 183 versus 67 Mbps anteriores, replicar em condições equivalentes e alternar ordens, medindo separadamente transferência e verificação, streams efetivos, versão, protocolo, rede e disco. O padrão multithread documentado do rclone é hipótese, não prova causal.
