@@ -115,6 +115,7 @@ impl Tool {
         engine.lock().job.resumed_bytes = offset;
         engine.check()?;
         if offset < size {
+            space::require(target.parent().ok_or(BAD)?, size - offset)?;
             let mut cmd = self.command("cat")?;
             cmd.args([
                 "--drive-skip-shortcuts",

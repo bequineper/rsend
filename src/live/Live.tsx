@@ -159,6 +159,9 @@ export function Live({ onDemo }: { onDemo: () => void }) {
   const [showBadge, setShowBadge] = useState(true);
 
   const [storageFailed, setStorageFailed] = useState(false);
+  // Uma cópia direta só aparece na fila se o app fechar ou o usuário pedir uma pausa.
+  const [direct, setDirect] = useState<QueueItem>();
+  const pauseJob = useRef<number | null>(null);
   const [initialQueue] = useState(() => loadQueue());
   const [queueItems, setQueueItems] = useState<QueueItem[]>(initialQueue.items);
   const [pauseAfterBatch, setPauseAfterBatch] = useState(
@@ -212,8 +215,9 @@ export function Live({ onDemo }: { onDemo: () => void }) {
   const fail = (e: unknown) => showError(String(e));
 
   useEffect(() => {
-    setStorageFailed(!saveQueue(queueItems, pauseAfterBatch));
-  }, [queueItems, pauseAfterBatch]);
+    const saved = direct ? [...queueItems, direct] : queueItems;
+    setStorageFailed(!saveQueue(saved, pauseAfterBatch));
+  }, [queueItems, pauseAfterBatch, direct]);
 
   useEffect(() => {
     let current = true;
@@ -249,13 +253,33 @@ export function Live({ onDemo }: { onDemo: () => void }) {
       timer: number;
     async function poll() {
       try {
-        const next = await invoke<Job>("copy_status");
+        const status = await invoke<Job>("copy_status");
         if (!current) return;
         check(true);
         pollFailed("");
+        const saved = direct && pauseJob.current === status.id && !status.active && status.status === "canceled";
+        const next = saved
+          ? { ...status, status: "saved", detail: "Lote guardado na fila. Use Reprocessar para continuar." }
+          : status;
         if (next.id) {
-          setJob(next);
+          setJob((previous) =>
+            previous?.id === next.id && previous.status === "saved" && next.status === "canceled"
+              ? previous : next,
+          );
           if (!next.active && job?.active) {
+            if (direct) {
+              if (saved) {
+                setQueueItems((items) => [...items, {
+                  ...direct,
+                  status: "interrupted",
+                  updatedAt: new Date().toISOString(),
+                  detail: "Guardado para depois. Use Reprocessar para conferir os caminhos e continuar.",
+                }]);
+                setQueueNotice("Lote guardado. Arquivos completos serão conferidos. Arquivos incompletos podem recomeçar.");
+              }
+              setDirect(undefined);
+              pauseJob.current = null;
+            }
             const run = lastRun.current;
             lastRun.current = undefined;
             if (run) {
@@ -283,7 +307,7 @@ export function Live({ onDemo }: { onDemo: () => void }) {
       current = false;
       window.clearTimeout(timer);
     };
-  }, [job?.id, job?.active]);
+  }, [job?.id, job?.active, direct]);
 
   useEffect(() => {
     const stop = listen("copy-active", () => {
@@ -529,6 +553,14 @@ export function Live({ onDemo }: { onDemo: () => void }) {
     setBusy(true);
     showError("");
     try {
+      if (queueItems.length >= MAX_QUEUE_ITEMS) {
+        throw new Error("Fila cheia. Remova um lote antes de iniciar para permitir a recuperação.");
+      }
+      const checkpoint: QueueItem = { ...createQueueItem(pending), status: "running" };
+      if (!saveQueue([...queueItems, checkpoint], pauseAfterBatch)) {
+        throw new Error("Não foi possível guardar o lote para recuperação. Confira o armazenamento antes de tentar novamente.");
+      }
+      setDirect(checkpoint);
       const next = await invoke<Job>("start_copy", { request: pending });
       lastRun.current = { kind: "copy", request: pending };
       setJob(next);
@@ -536,7 +568,9 @@ export function Live({ onDemo }: { onDemo: () => void }) {
       cloud.select([]);
       go("transfers");
     } catch (e) {
-      fail(e);
+      setDirect(undefined);
+      setStorageFailed(!saveQueue(queueItems, pauseAfterBatch));
+      fail(e instanceof Error ? e.message : e);
     } finally {
       confirm(undefined);
       setBusy(false);
@@ -598,11 +632,13 @@ export function Live({ onDemo }: { onDemo: () => void }) {
     setQueueConfirm(undefined);
     void launchQueueItem(item, mode === "start-queue");
   }
-  async function cancel() {
-    if (!job?.active) return;
+  async function cancel(keep = false) {
+    if (!job?.active || pauseJob.current !== null) return;
+    if (keep) pauseJob.current = job.id;
     try {
       await invoke("cancel_copy", { id: job.id });
     } catch (e) {
+      pauseJob.current = null;
       fail(e);
     }
   }
@@ -629,7 +665,7 @@ export function Live({ onDemo }: { onDemo: () => void }) {
   const queueLiveCount = queueItems.filter(
     (entry) => entry.status === "queued" || entry.status === "running",
   ).length;
-  const sidebarCount = queueLiveCount + (job?.active && !queueActiveId ? 1 : 0);
+  const sidebarCount = queueLiveCount + queueItems.filter((i) => i.status === "interrupted").length + (job?.active && !queueActiveId ? 1 : 0);
   const [title, help] = headings[tab];
   const isDev = Boolean(systemInfo?.isDev ?? import.meta.env.DEV);
   const connection = loading
@@ -899,7 +935,8 @@ export function Live({ onDemo }: { onDemo: () => void }) {
             {tab === "transfers" && (
               <Transfers
                 job={job}
-                onCancel={cancel}
+                onCancel={() => void cancel()}
+                onKeep={direct ? () => void cancel(true) : undefined}
                 onOpenExplorer={() => go("explorer")}
                 history={history}
                 onClearHistory={() => setHistory(clearHistory())}

@@ -4,7 +4,7 @@ import type { Job, Request } from "./browser";
 export const HISTORY_KEY = "rsend.live.history.v1";
 export const MAX_HISTORY = 100;
 
-export type HistoryStatus = "done" | "failed" | "canceled";
+export type HistoryStatus = "done" | "failed" | "canceled" | "saved";
 
 export interface HistoryRecord {
   id: string;
@@ -40,7 +40,7 @@ export function recordFromJob(
   request?: Request,
 ): HistoryRecord {
   const status: HistoryStatus =
-    job.status === "done" ? "done" : job.status === "failed" ? "failed" : "canceled";
+    job.status === "saved" ? "saved" : job.status === "done" ? "done" : job.status === "failed" ? "failed" : "canceled";
   const transferred = transferredBytes(job);
   const elapsed = job.elapsedSeconds ?? 0;
   return {
@@ -74,7 +74,7 @@ function isRecord(value: unknown): value is HistoryRecord {
     (r.kind === "copy" || r.kind === "clone") &&
     typeof r.finishedAt === "string" &&
     !Number.isNaN(Date.parse(r.finishedAt)) &&
-    (r.status === "done" || r.status === "failed" || r.status === "canceled") &&
+    (r.status === "done" || r.status === "failed" || r.status === "canceled" || r.status === "saved") &&
     typeof r.title === "string" &&
     typeof r.source === "string" &&
     typeof r.destination === "string" &&

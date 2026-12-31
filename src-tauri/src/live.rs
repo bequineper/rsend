@@ -9,6 +9,7 @@ pub mod perf_lab;
 pub mod rclone_opt;
 pub mod resource;
 pub mod selector;
+mod space;
 mod tuning;
 mod upload;
 // A interface escolhe nomes relativos. Só o seletor nativo concede uma raiz local.
@@ -295,7 +296,12 @@ impl Tool {
         Ok(c)
     }
     fn query(&self, verb: &str, args: &[&str], engine: Option<&Engine>) -> Result<Vec<u8>> {
-        let (ok, out, errors) = self.run_query(verb, args, engine)?;
+        let recursive = verb == "size" || (verb == "lsjson" && args.first() == Some(&"-R"));
+        let (ok, out, errors) = if recursive {
+            self.run_query_with_timeout(verb, args, engine, Duration::from_secs(900))?
+        } else {
+            self.run_query(verb, args, engine)?
+        };
         if out.len() >= 64 * 1024 * 1024 {
             return Err("A pasta é grande demais para listar. Escolha uma subpasta.".into());
         }
@@ -1298,6 +1304,9 @@ impl Tool {
         let drive = self.remote(&r.drive, &r.remote)?;
         let (src, dst) = if r.upload { (mac, drive) } else { (drive, mac) };
         let items = self.list(&src, Some(engine))?;
+        if !r.upload {
+            space::preflight(self, engine, &r, &src, &here, &items)?;
+        }
         let mut files = Vec::new();
         let mut groups = Vec::new();
         for name in &r.names {
@@ -1307,9 +1316,7 @@ impl Tool {
                 .find(|x| x.name == *name)
                 .ok_or("A seleção mudou. Atualize os painéis antes de copiar.")?;
             let path = here.join(name);
-            if !r.upload {
-                safe_target(&path, engine)?
-            } else if fs::symlink_metadata(&path)
+            if r.upload && fs::symlink_metadata(&path)
                 .map_err(|_| BAD)?
                 .file_type()
                 .is_symlink()
@@ -1432,6 +1439,10 @@ impl Tool {
                     )? {
                         return Ok(());
                     }
+                }
+                // O rclone padrão não reutiliza os parciais de outros motores.
+                if !path.try_exists().map_err(|_| BAD)? {
+                    space::require(&here, item.size as u64)?;
                 }
             }
             if item.is_dir {
@@ -1719,6 +1730,7 @@ impl Tool {
                 engine.check()?;
                 // Se houve erro de integridade ou cancelamento, propaga; erros de protocolo caem para fallback rclone.
                 if err.contains("integridade")
+                    || err.starts_with("Espaço insuficiente")
                     || err.contains("alterado")
                     || err.contains("já existe")
                 {
@@ -2190,6 +2202,28 @@ mod tests {
         assert!(local(&f.mac, &["atalho".into()]).is_err());
         assert!(safe_target(&f.mac, &f.engine).is_err());
     }
+    #[test]
+    fn restart_partial_folder_preserves_existing_files_and_downloads_only_missing() {
+        let f = Fixture::new();
+        let source = f.cloud.join("Projeto/Câmera A");
+        let dest = f.mac.join("Projeto/Câmera A");
+        fs::create_dir_all(&source).unwrap();
+        fs::create_dir_all(&dest).unwrap();
+        fs::write(source.join("pronto.mov"), b"pronto").unwrap();
+        fs::write(dest.join("pronto.mov"), b"pronto").unwrap();
+        fs::write(dest.join("local.wav"), b"original").unwrap();
+        fs::write(source.join("falta.mov"), b"novo").unwrap();
+        let job = f.run(f.request(&["Projeto"], false));
+        assert_eq!(job.status, "done", "{}", job.detail);
+        assert_eq!(job.files + job.completed_files, 1);
+        assert_eq!(fs::read(dest.join("falta.mov")).unwrap(), b"novo");
+        assert_eq!(fs::read(dest.join("local.wav")).unwrap(), b"original");
+        fs::write(source.join("pronto.mov"), b"mudado").unwrap();
+        let conflict = f.run(f.request(&["Projeto"], false));
+        assert_eq!(conflict.status, "failed");
+        assert_eq!(fs::read(dest.join("pronto.mov")).unwrap(), b"pronto");
+    }
+
     #[test]
     fn only_the_chosen_files_and_tree_roundtrip() {
         let f = Fixture::new();

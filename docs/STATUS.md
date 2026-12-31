@@ -2,6 +2,12 @@
 
 Este documento existe para que qualquer engenheiro ou agente de IA continue o trabalho imediatamente sem precisar ler o histórico da conversa anterior.
 
+## Confiabilidade 0.9.4 em desenvolvimento
+
+- Downloads verificam espaço livre no destino local. Em pastas parciais, contam os arquivos ausentes. O espaço pode mudar durante a cópia.
+- Cópias diretas Mac ↔ Drive ficam registradas para recuperação manual após interrupção. “Interromper e guardar” aguarda confirmação do motor. Ao reprocessar com rclone, arquivos completos iguais são ignorados e um arquivo incompleto pode reiniciar do início.
+- Teste manual pendente no Mac com Drive real. Usar uma pasta de teste com vários arquivos, interromper e guardar, reabrir o app, conferir a fila e reprocessar. Conferir integridade, conflitos e comportamento com pouco espaço.
+
 ## Explorador 0.9.3 em desenvolvimento
 
 Branch `codex/explorador-093`, baseada em `codex/beta-qa` (952bd64). Interface real em `src/live/`. Busca por termos sem acentos, foco por painel, seleção de intervalo por teclado, navegação entre páginas e guia de atalhos. O pacote anterior continua em 0.9.2 até a próxima compilação nativa.

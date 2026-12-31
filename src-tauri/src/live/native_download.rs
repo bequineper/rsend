@@ -393,6 +393,9 @@ where
     }
 
     let resumed_bytes = initial_completed.completed_bytes().min(spec.total_size);
+    if let Some(parent) = spec.destination.parent().filter(|p| !p.as_os_str().is_empty()) {
+        super::space::require(parent, spec.total_size.saturating_sub(resumed_bytes))?;
+    }
     metrics.set_resumed_bytes(resumed_bytes);
 
     let file = OpenOptions::new()

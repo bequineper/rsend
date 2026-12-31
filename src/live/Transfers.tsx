@@ -25,11 +25,13 @@ const STATUS: Record<HistoryStatus, string> = {
   done: "Concluído",
   failed: "Com erro",
   canceled: "Cancelado",
+  saved: "Guardado",
 };
 const BADGE: Record<HistoryStatus, string> = {
   done: "rs-qbadge rs-qbadge-done",
   failed: "rs-qbadge rs-qbadge-failed",
   canceled: "rs-qbadge rs-qbadge-canceled",
+  saved: "rs-qbadge rs-qbadge-interrupted",
 };
 
 function FinderButton({ path, label }: { path?: string; label: string }) {
@@ -50,7 +52,7 @@ function FinderButton({ path, label }: { path?: string; label: string }) {
   );
 }
 
-function Progress({ job: j, cancel }: { job: Job; cancel?: () => void }) {
+function Progress({ job: j, cancel, keep }: { job: Job; cancel?: () => void; keep?: () => void }) {
   const percent = j.total > 0 ? Math.min(100, Math.floor((100 * j.bytes) / j.total)) : 0;
   const done = j.status === "done";
   const transferred = Math.max(0, j.completedBytes + j.bytes - (j.resumedBytes ?? 0));
@@ -61,7 +63,7 @@ function Progress({ job: j, cancel }: { job: Job; cancel?: () => void }) {
       ? "Concluído"
       : j.status === "failed"
         ? "Erro na cópia"
-        : "Cancelado";
+        : j.status === "saved" ? "Guardado na fila" : "Cancelado";
   return (
     <section
       className={"rs-card rs-now" + (j.active ? " rs-now-active" : "")}
@@ -77,11 +79,15 @@ function Progress({ job: j, cancel }: { job: Job; cancel?: () => void }) {
         )}
         <h2>{title}</h2>
         {j.active && cancel && (
-          <button className="rs-secondary rs-right" onClick={cancel}>
-            Cancelar cópia
-          </button>
+          <div className="rs-line rs-right">
+            {keep && <button className="rs-secondary" onClick={keep}>Interromper e guardar</button>}
+            <button className="rs-secondary" onClick={cancel}>Cancelar cópia</button>
+          </div>
         )}
       </div>
+      {j.active && keep && (
+        <p className="rs-note">Ao guardar, o lote fica na fila para reprocessar depois. Arquivos incompletos podem recomeçar.</p>
+      )}
       <p className="rs-route">
         <span title={j.source}>{j.source || "—"}</span>
         <span aria-hidden="true">→</span>
@@ -247,11 +253,13 @@ const FILTERS: { id: Filter; label: string }[] = [
   { id: "done", label: "Concluídas" },
   { id: "failed", label: "Com erro" },
   { id: "canceled", label: "Canceladas" },
+  { id: "saved", label: "Guardadas" },
 ];
 
 interface Props {
   job?: Job;
   onCancel: () => void;
+  onKeep?: () => void;
   onOpenExplorer: () => void;
   history: HistoryRecord[];
   onClearHistory: () => void;
@@ -262,6 +270,7 @@ interface Props {
 export function Transfers({
   job,
   onCancel,
+  onKeep,
   onOpenExplorer,
   history,
   onClearHistory,
@@ -276,7 +285,7 @@ export function Transfers({
     [filter, history],
   );
   const counts = useMemo(() => {
-    const c: Record<HistoryStatus, number> = { done: 0, failed: 0, canceled: 0 };
+    const c: Record<HistoryStatus, number> = { done: 0, failed: 0, canceled: 0, saved: 0 };
     for (const r of history) c[r.status] += 1;
     return c;
   }, [history]);
@@ -307,7 +316,7 @@ export function Transfers({
       ) : (
         <div className="rs-transfers-top">
           {job ? (
-            <Progress job={job} cancel={job.active ? onCancel : undefined} />
+            <Progress job={job} keep={onKeep} cancel={job.active ? onCancel : undefined} />
           ) : (
             <section className="rs-card rs-empty" aria-label="Transferência atual">
               <strong>Nenhuma transferência em andamento</strong>

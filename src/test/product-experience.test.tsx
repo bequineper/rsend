@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react";
 import { Live } from "../live/Live";
 import { ONBOARDING_KEY } from "../live/Onboarding";
+import { loadQueue } from "../live/queue";
 import { HISTORY_KEY, loadHistory } from "../live/history";
 import { useAppStore } from "../store/useAppStore";
 import { invoke } from "@tauri-apps/api/core";
@@ -430,6 +431,81 @@ describe("Transferências", () => {
     await screen.findByText("Cancelar cópia");
   }
 
+  it("recupera uma cópia direta após reabrir sem iniciar automaticamente", async () => {
+    await download();
+    expect(loadQueue().recoveredRunning).toBe(1);
+    cleanup();
+    running = false;
+    useAppStore.setState(useAppStore.getInitialState(), true);
+    render(<Live onDemo={vi.fn()} />);
+    await screen.findByText("rclone v1.75.2");
+    fireEvent.click(screen.getByText("Transferências"));
+    expect(await screen.findByText("Interrompido")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Reprocessar" })).toBeDisabled();
+    expect(loadQueue().items[0].request.names).toEqual(["Brutos"]);
+    expect(calls.mock.calls.filter(([cmd]) => cmd === "start_copy")).toHaveLength(1);
+  });
+
+  it("guarda o pedido só após a interrupção ser confirmada pelo motor", async () => {
+    await download();
+    fireEvent.click(screen.getByText("Interromper e guardar"));
+    expect(calls).toHaveBeenCalledWith("cancel_copy", { id: activeTask.id });
+    expect(screen.queryByText("Interrompido")).toBeNull();
+    running = false;
+    finished = { ...activeTask, active: false, status: "canceled", detail: "Interrompido pelo usuário" };
+    await screen.findByText("Interrompido", {}, { timeout: 3500 });
+    expect(loadQueue().recoveredRunning).toBe(0);
+    expect(loadHistory()[0].status).toBe("saved");
+    expect(screen.getByText("Guardado na fila")).toBeTruthy();
+    expect(loadQueue().items).toHaveLength(1);
+    expect(loadQueue().items[0].status).toBe("interrupted");
+    expect(calls.mock.calls.filter(([cmd]) => cmd === "start_copy")).toHaveLength(1);
+  });
+
+  it("mantém o sucesso se a cópia terminar antes do pedido de interrupção", async () => {
+    await download();
+    fireEvent.click(screen.getByText("Interromper e guardar"));
+    running = false;
+    finished = { ...activeTask, active: false, status: "done", detail: "Finalizado" };
+    await waitFor(() => expect(loadQueue().items).toEqual([]), { timeout: 3500 });
+    expect(loadHistory()[0]?.status).toBe("done");
+  });
+
+  it("informa quando a recuperação não pode ser salva antes de iniciar", async () => {
+    await open();
+    fireEvent.click(screen.getByLabelText("Selecionar Local.mov"));
+    fireEvent.click(screen.getByText("Enviar"));
+    const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("Sem espaço", "QuotaExceededError");
+    });
+    try {
+      fireEvent.click(screen.getByText("Confirmar envio"));
+      await screen.findByText(/Não foi possível guardar o lote/);
+      expect(calls.mock.calls.some(([cmd]) => cmd === "start_copy")).toBe(false);
+    } finally {
+      write.mockRestore();
+    }
+  });
+
+  it("não guarda na fila uma cópia cancelada normalmente", async () => {
+    await download();
+    fireEvent.click(screen.getByText("Cancelar cópia"));
+    running = false;
+    finished = { ...activeTask, active: false, status: "canceled", detail: "Cancelada" };
+    await waitFor(() => expect(loadQueue().items).toEqual([]), { timeout: 3500 });
+    expect(loadHistory()[0]?.status).toBe("canceled");
+  });
+
+  it("remove o pedido temporário quando o motor recusa o início", async () => {
+    await open();
+    fireEvent.click(screen.getByLabelText("Selecionar Local.mov"));
+    fireEvent.click(screen.getByText("Enviar"));
+    calls.mockRejectedValueOnce("Disco indisponível");
+    fireEvent.click(screen.getByText("Confirmar envio"));
+    await screen.findByText("Disco indisponível");
+    expect(loadQueue().items).toEqual([]);
+  });
+
   it("não mostra retomada por byte para o rclone padrão", async () => {
     await download();
     expect(screen.queryByText(/reaproveitados da tentativa anterior/)).toBeNull();
@@ -456,6 +532,7 @@ describe("Transferências", () => {
     });
     expect(history.getAllByText("Concluído").length).toBeGreaterThan(0);
     expect(loadHistory()).toHaveLength(1);
+    expect(loadQueue().items).toEqual([]);
     expect(localStorage.getItem(HISTORY_KEY)).toContain("Brutos");
 
     fireEvent.click(history.getByRole("button", { name: /Com erro/ }));
