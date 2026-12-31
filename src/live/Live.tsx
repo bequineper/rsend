@@ -533,7 +533,7 @@ export function Live({ onDemo }: { onDemo: () => void }) {
       >
         <Sidebar liveCount={sidebarCount} />
         <div className="rs-work">
-          <div className="rs-bar">
+          <div className="rs-bar" data-tauri-drag-region>
             <span>
               <i />
               Arquivos reais

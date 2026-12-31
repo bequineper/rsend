@@ -51,6 +51,9 @@ impl Tuning {
     pub(super) fn adaptive(&self) -> bool {
         self.adaptive.unwrap_or(true)
     }
+    pub(super) fn buffer(&self) -> u16 {
+        self.buffer
+    }
     pub(super) fn streams(&self) -> u8 {
         self.streams
     }
