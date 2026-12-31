@@ -48,3 +48,6 @@ A documentação oficial prevê intervalos de bytes com o cabeçalho Range para 
 
 ## Cliente Go para Drive
 O pacote oficial `google.golang.org/api/drive/v3` fornece acesso à API Drive e afirma estar em manutenção, com correções críticas e de segurança, mas sem novos recursos: https://pkg.go.dev/google.golang.org/api/drive/v3. É uma biblioteca de API, não uma demonstração de motor mais rápido; integração, proteção contra conflitos e benchmark permanecem trabalho futuro. Não foi instalada nem medida nesta etapa.
+
+## gdrive CLI
+O cliente Go prasmussen/gdrive está arquivado desde 19/04/2023: https://github.com/prasmussen/gdrive. O sucessor glotlabs/gdrive é Rust e seu README declara apenas funcionalidades básicas: https://github.com/glotlabs/gdrive. Nenhum foi instalado ou medido; não há evidência aqui de superioridade ao rclone.
