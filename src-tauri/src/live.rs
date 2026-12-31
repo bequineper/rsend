@@ -75,6 +75,7 @@ pub struct Job {
     peak_memory_bytes: u64,
     retries: u32,
     rate_limit_hits: u32,
+    verify_ms: Option<u64>,
     goodput_speed: f64,
     saturated: bool,
     speed_samples: Vec<metrics::SpeedSample>,
@@ -1170,6 +1171,7 @@ impl Tool {
                 j.resumed_bytes = out.resumed_bytes;
                 j.retries = out.telemetry.retries;
                 j.rate_limit_hits = out.telemetry.rate_limit_hits;
+                j.verify_ms = Some(out.telemetry.phases.verify_ms);
                 j.peak_memory_bytes = out.telemetry.peak_memory_bytes;
                 j.saturated = out.telemetry.saturated;
                 j.protocol = out.telemetry.protocol;
@@ -1354,6 +1356,7 @@ impl Tool {
                 j.resumed_bytes = out.resumed_bytes;
                 j.retries = out.telemetry.retries;
                 j.rate_limit_hits = out.telemetry.rate_limit_hits;
+                j.verify_ms = Some(out.telemetry.phases.verify_ms);
                 j.peak_memory_bytes = out.telemetry.peak_memory_bytes;
                 j.saturated = out.telemetry.saturated;
                 j.protocol = out.telemetry.protocol;
