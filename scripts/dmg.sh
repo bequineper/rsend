@@ -20,8 +20,9 @@ bash scripts/prepare-rclone.sh --arch arm64
 build_args=(--config src-tauri/tauri.dmg.json --bundles app,dmg --ci)
 if [[ -n "${APPLE_SIGNING_IDENTITY:-}" ]]; then
   echo "Usando identidade de assinatura Developer ID informada em APPLE_SIGNING_IDENTITY."
-  tmp_cfg="$(mktemp "${TMPDIR:-/tmp}/rsend-dmg-sign-XXXXXX.json")"
-  trap 'rm -f "$tmp_cfg"' EXIT
+  tmp_dir="$(mktemp -d)"
+  tmp_cfg="$tmp_dir/sign.json"
+  trap 'rm -f "$tmp_cfg"; rmdir "$tmp_dir"' EXIT
   node -e '
     const fs = require("fs");
     const cfg = JSON.parse(fs.readFileSync("src-tauri/tauri.dmg.json", "utf8"));
@@ -34,8 +35,9 @@ fi
 npm run tauri -- build "${build_args[@]}"
 
 dmg_dir="src-tauri/target/release/bundle/dmg"
-dmg_path="$(find "$dmg_dir" -maxdepth 1 -name 'RSend_*.dmg' -print | sort | tail -n 1)"
-if [[ -z "$dmg_path" ]]; then
+version="$(node -p 'require("./package.json").version')"
+dmg_path="$dmg_dir/RSend_${version}_aarch64.dmg"
+if [[ ! -f "$dmg_path" ]]; then
   echo "Erro: DMG do RSend não encontrado em ${dmg_dir}." >&2
   exit 1
 fi

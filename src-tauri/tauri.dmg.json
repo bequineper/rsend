@@ -3,7 +3,7 @@
     "externalBin": ["binaries/rclone"],
     "resources": {"binaries/rclone-LICENSE.txt": "rclone-LICENSE.txt"},
     "macOS": {
-      "minimumSystemVersion": "14.0",
+      "minimumSystemVersion": "26.0",
       "signingIdentity": "-"
     }
   }

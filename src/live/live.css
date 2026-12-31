@@ -864,11 +864,14 @@
 }
 .rs-drop-overlay {
   position: absolute;
-  inset: 0;
   z-index: 3;
   display: grid;
   place-items: center;
-  background: #0b1a00cc;
+  inset: auto 12px 42px;
+  padding: 8px 12px;
+  text-align: center;
+  overflow-wrap: anywhere;
+  background: #12200af5;
   border: 2px dashed var(--lime);
   border-radius: 9px;
   color: #d5fb74;
@@ -881,7 +884,12 @@
   margin-inline: auto;
 }
 .rs-panel-dropping .rs-list {
-  outline: none;
+  outline: 1px dashed var(--lime);
+  outline-offset: -2px;
+}
+.rs-panel-dropping .rs-item.rs-drop-target {
+  background: #293512;
+  box-shadow: inset 3px 0 var(--lime);
 }
 
 /* menu de contexto */

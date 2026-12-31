@@ -1,3 +1,5 @@
+> Correção de compatibilidade. O rclone deste pacote requer macOS 26. Consulte [a revisão 0.9.2](RELEASE_0.9.2.md).
+
 # RSend 0.9.1 — Primeiro Beta Distribuível (macOS Apple Silicon)
 
 Este documento descreve o empacotamento, as decisões técnicas de distribuição, o fluxo de assinatura/notarização e o que depende de validação física em um Mac real.

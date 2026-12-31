@@ -352,7 +352,10 @@ export function usePane(
   );
 
   const selectedEntries = useMemo(
-    () => (data?.entries ?? []).filter((e) => selected.includes(e.Name)),
+    () => {
+      const names = new Set(selected);
+      return (data?.entries ?? []).filter((e) => names.has(e.Name));
+    },
     [data, selected],
   );
 

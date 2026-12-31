@@ -2750,7 +2750,7 @@ dependencies = [
 
 [[package]]
 name = "rsend"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "bytes",
  "futures-util",

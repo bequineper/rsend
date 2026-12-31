@@ -1,3 +1,4 @@
+import { validateRequest } from "./queue";
 import type { Job, Request } from "./browser";
 
 export const HISTORY_KEY = "rsend.live.history.v1";
@@ -77,8 +78,11 @@ function isRecord(value: unknown): value is HistoryRecord {
     typeof r.title === "string" &&
     typeof r.source === "string" &&
     typeof r.destination === "string" &&
-    typeof r.transferredBytes === "number" &&
-    Number.isFinite(r.transferredBytes)
+    typeof r.label === "string" &&
+    typeof r.detail === "string" &&
+    typeof r.upload === "boolean" &&
+    [r.transferredBytes, r.totalBytes, r.files, r.elapsedSeconds, r.averageBps, r.peakBps]
+      .every((n) => typeof n === "number" && Number.isFinite(n) && n >= 0)
   );
 }
 
@@ -88,7 +92,11 @@ export function loadHistory(): HistoryRecord[] {
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(isRecord).slice(0, MAX_HISTORY);
+    return parsed.filter(isRecord).slice(0, MAX_HISTORY).map((record) => {
+      // O registro pode ser exibido mesmo quando o pedido antigo é inválido.
+      const request = record.kind === "copy" ? validateRequest(record.request) : null;
+      return { ...record, request: request ?? undefined };
+    });
   } catch {
     return [];
   }

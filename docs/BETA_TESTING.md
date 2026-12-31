@@ -1,16 +1,16 @@
-# Guia de Testes Beta — RSend 0.9.1
+# Guia de Testes Beta — RSend 0.9.2
 
 Este roteiro serve tanto para quem vai testar o RSend pela primeira vez (sem conhecimento técnico) quanto para validar o instalador antes de distribuir para terceiros.
 
 ## Parte 1 — Guia rápido para testadores (Mac Apple Silicon)
 
 ### Requisitos
-- Mac com chip Apple Silicon (M1, M2, M3 ou M4) e macOS 14 (Sonoma) ou superior.
+- Mac com chip Apple Silicon e macOS 26 ou superior.
 - Conta Google com acesso ao Google Drive.
 - Não é necessário instalar Terminal, Homebrew, rclone ou qualquer outro programa.
 
 ### Instalação
-1. Baixe o arquivo `RSend_0.9.1_aarch64.dmg` enviado pela equipe RIVE.
+1. Baixe o arquivo `RSend_0.9.2_aarch64.dmg` enviado pela equipe RIVE.
 2. Abra o arquivo `.dmg` com clique duplo.
 3. Arraste o ícone **RSend** para a pasta **Aplicativos** (`Applications`).
 4. Abra o **RSend** pela pasta Aplicativos.
@@ -43,9 +43,9 @@ Este roteiro serve tanto para quem vai testar o RSend pela primeira vez (sem con
 
 Execute este checklist no Mac após rodar `npm run dmg`:
 
-- [ ] `scripts/verify-dmg.sh` passou com `OK: RSend 0.9.1 (macOS 14.0+) • rclone v1.76.0 • arm64`.
+- [ ] `scripts/verify-dmg.sh` passou com `OK: RSend 0.9.2 (macOS 26.0+) • rclone v1.76.0 • arm64`.
 - [ ] Instalado a partir do DMG em conta de usuário ou Mac **sem `rclone` no Homebrew/PATH** e **sem `~/.config/rclone/rclone.conf`**.
-- [ ] Abertura do app exibe `RSend` e `v0.9.1` **sem** selo `DEV` e **sem** botão `Abrir demonstração`.
+- [ ] Abertura do app exibe `RSend` e `v0.9.2` **sem** selo `DEV` e **sem** botão `Abrir demonstração`.
 - [ ] Onboarding com configuração vazia: botão **Conectar Google Drive** abre o navegador, conclui OAuth e retorna ao app com a conta selecionada.
 - [ ] Cancelar login durante OAuth retorna erro claro sem travar o app.
 - [ ] Tentar conectar sem internet exibe mensagem clara de falta de conexão.

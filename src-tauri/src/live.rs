@@ -880,9 +880,10 @@ fn classify_macos_volume(_path: &Path) -> DiskutilClassification {
 
 fn mount_points() -> Vec<PathBuf> {
     let mut out = vec![PathBuf::from("/")];
-    let mut bases: Vec<PathBuf> = Vec::new();
     #[cfg(target_os = "macos")]
-    bases.push(PathBuf::from("/Volumes"));
+    let bases = [PathBuf::from("/Volumes")];
+    #[cfg(not(target_os = "macos"))]
+    let mut bases: Vec<PathBuf> = Vec::new();
     #[cfg(not(target_os = "macos"))]
     {
         if let Some(user) = std::env::var("USER").ok().filter(|u| valid(u)) {

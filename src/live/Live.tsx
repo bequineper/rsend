@@ -11,19 +11,20 @@ import {
   type HistoryRecord,
 } from "./history";
 import { loadPreferences, storageKey } from "./tuning";
-import type { CloneRequest } from "./browser";
+import type { CloneRequest, Pane } from "./browser";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Sidebar } from "../components/Sidebar";
 import { useAppStore } from "../store/useAppStore";
-import { formatRate } from "../utils/format";
+import { formatBytes, formatRate } from "../utils/format";
 import { Panel } from "./Panel";
 import { QueueConfirmModal } from "./QueueSection";
 import { usePane, type Job, type Request, type Setup } from "./browser";
 import {
   checkBatchEligibility,
+  MAX_NAMES_PER_BATCH,
   clearCompletedQueueItems,
   createQueueItem,
   formatRequestPaths,
@@ -65,6 +66,22 @@ function loadShowHidden(): boolean {
   } catch {
     return false;
   }
+}
+
+function selectionSummary(request: Request, pane: Pane, path: string) {
+  if (!pane.ready || pane.path !== path) return null;
+  const names = new Set(request.names);
+  const items = pane.entries.filter((entry) => names.has(entry.Name));
+  if (items.length !== names.size) return null;
+  const folders = items.filter((entry) => entry.IsDir).length;
+  const files = items.length - folders;
+  const known = items.filter((entry) => !entry.IsDir && entry.Size >= 0);
+  const size = formatBytes(known.reduce((total, entry) => total + entry.Size, 0));
+  return [
+    files && `${files} arquivo${files === 1 ? "" : "s"}`,
+    folders && `${folders} pasta${folders === 1 ? "" : "s"}`,
+    known.length === items.length ? size : known.length ? `${size} (parcial)` : null,
+  ].filter(Boolean).join(" · ");
 }
 
 export function Live({ onDemo }: { onDemo: () => void }) {
@@ -447,14 +464,26 @@ export function Live({ onDemo }: { onDemo: () => void }) {
   function prepare(
     upload: boolean,
     names = upload ? mac.selected : cloud.selected,
+    source?: string,
+    folder?: string,
   ) {
     if (!canCopy) return;
     if (!names.length) return;
+    if (names.length > MAX_NAMES_PER_BATCH) {
+      showError("Selecione até 5.000 itens por lote ou envie a pasta inteira.");
+      return;
+    }
+    const from = upload ? mac : cloud;
+    if (source !== undefined && from.path !== source) {
+      showError("A pasta de origem mudou. Selecione os itens novamente.");
+      return;
+    }
+    showError("");
     confirm({
       root: mac.base,
-      local: mac.parts,
+      local: !upload && folder ? [...mac.parts, folder] : mac.parts,
       drive: cloud.base,
-      remote: cloud.parts,
+      remote: upload && folder ? [...cloud.parts, folder] : cloud.parts,
       upload,
       names,
       parallel: !upload && prefs.advanced ? prefs.downloads : parallel,
@@ -547,7 +576,23 @@ export function Live({ onDemo }: { onDemo: () => void }) {
     }
   }
   function retry(request: Request) {
-    if (!locked) confirm(request);
+    if (locked) return;
+    const eligibility = checkBatchEligibility(
+      request, mac.base, cloud.base, setup?.drives ?? [],
+    );
+    if (!eligibility.ok) {
+      if (eligibility.missingRemote) {
+        showError(`A conta original “${request.drive}” está indisponível. Confira a tela Contas.`);
+      } else {
+        const steps = [];
+        if (eligibility.needsMacRoot) steps.push(`selecione a pasta original “${request.root}”`);
+        if (eligibility.needsRemoteSelect) steps.push(`escolha a conta “${request.drive}”`);
+        showError(`No Explorador, ${steps.join(" e ")}. Depois volte para refazer o lote.`);
+      }
+      return;
+    }
+    showError("");
+    confirm(request);
   }
   const queuedItems = queueItems.filter((entry) => entry.status === "queued");
   const queueLiveCount = queueItems.filter(
@@ -560,6 +605,9 @@ export function Live({ onDemo }: { onDemo: () => void }) {
     ? "Preparando motor…"
     : setup?.version || "Motor indisponível";
   const pendingPaths = pending ? formatRequestPaths(pending) : null;
+  const summary = pending && pendingPaths
+    ? selectionSummary(pending, pending.upload ? mac : cloud, pendingPaths.source)
+    : null;
   const modalOpen =
     login !== false || !!pending || !!queueConfirm || !!clone || intro;
   return (
@@ -743,7 +791,7 @@ export function Live({ onDemo }: { onDemo: () => void }) {
                         choose={pick}
                         copy={() => prepare(true)}
                         notice={setExplorerNotice}
-                        onDrop={(names) => prepare(false, names)}
+                        onDrop={(names, source, folder) => prepare(false, names, source, folder)}
                         dropHint="Solte para baixar para esta pasta"
                         canCopy={canCopy}
                         locked={locked || !setup}
@@ -756,7 +804,7 @@ export function Live({ onDemo }: { onDemo: () => void }) {
                         choose={() => go("accounts")}
                         copy={() => prepare(false)}
                         notice={setExplorerNotice}
-                        onDrop={(names) => prepare(true, names)}
+                        onDrop={(names, source, folder) => prepare(true, names, source, folder)}
                         dropHint="Solte para enviar para esta pasta"
                         canCopy={canCopy}
                         locked={locked}
@@ -962,15 +1010,15 @@ export function Live({ onDemo }: { onDemo: () => void }) {
               <small>PARA</small>
               <p>{pendingPaths.destination}</p>
             </div>
+            <strong>{summary ?? `${pending.names.length} item(ns)`}</strong>
             <ul>
               {pending.names.map((n) => (
                 <li key={n}>{n}</li>
               ))}
             </ul>
             <p>
-              {pending.names.length} item(ns) · Até {pending.parallel} arquivos
-              simultâneos. Pastas incluem as subpastas. A cópia é real e
-              preserva arquivos existentes.
+              Até {pending.parallel} arquivos simultâneos. Pastas incluem as subpastas.
+              Arquivos existentes serão preservados.
             </p>
             <div className="rs-line">
               <button

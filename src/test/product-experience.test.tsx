@@ -169,6 +169,16 @@ describe("Explorador 0.9", () => {
     expect(within(macPanel()).getByText(/nada selecionado/)).toBeTruthy();
   });
 
+  it("distingue o tamanho de arquivos do conteúdo ainda não calculado de pastas", async () => {
+    await open();
+    fireEvent.click(screen.getByLabelText("Selecionar Destino"));
+    fireEvent.click(screen.getByLabelText("Selecionar Local.mov"));
+    fireEvent.click(screen.getByText("Enviar"));
+    const dialog = within(screen.getByRole("dialog", { name: "Confirmar cópia" }));
+    expect(dialog.getByText("1 arquivo · 1 pasta · 2.9 KB (parcial)")).toBeTruthy();
+    expect(calls.mock.calls.some(([cmd]) => cmd === "start_copy")).toBe(false);
+  });
+
   it("ordena por nome, tamanho e data com pastas primeiro", async () => {
     await open();
     const list = () => names(macPanel());
@@ -212,11 +222,10 @@ describe("Explorador 0.9", () => {
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
-  it("arrastar do Mac para o Drive abre a confirmação", async () => {
-    await open();
+  function makeDrag() {
     const store: Record<string, string> = {};
     const types: string[] = [];
-    const dataTransfer = {
+    return {
       types,
       effectAllowed: "none",
       dropEffect: "none",
@@ -228,6 +237,64 @@ describe("Explorador 0.9", () => {
         return store[k] ?? "";
       },
     };
+  }
+
+  it("soltar no próprio painel não propõe transferência invertida", async () => {
+    await open();
+    for (const [name, panel] of [["Local.mov", macPanel()], ["Brutos", drivePanel()]] as const) {
+      const dataTransfer = makeDrag();
+      fireEvent.dragStart(screen.getByText(name), { dataTransfer });
+      fireEvent.dragOver(panel, { dataTransfer });
+      fireEvent.drop(panel, { dataTransfer });
+      expect(screen.queryByRole("dialog")).toBeNull();
+    }
+  });
+
+  it.each([
+    ["Local.mov", "Brutos", "Estúdio:/Brutos"],
+    ["Brutos", "Destino", "/Users/teste/SSD/Destino"],
+  ])("soltar %s na subpasta %s confirma o caminho exato", async (name, folder, path) => {
+    await open();
+    const dataTransfer = makeDrag();
+    fireEvent.dragStart(screen.getByText(name), { dataTransfer });
+    fireEvent.dragOver(screen.getByText(folder), { dataTransfer });
+    fireEvent.drop(screen.getByText(folder), { dataTransfer });
+    const dialog = within(screen.getByRole("dialog", { name: "Confirmar cópia" }));
+    expect(dialog.getByText(path)).toBeTruthy();
+    expect(dialog.getByText(name)).toBeTruthy();
+    expect(calls.mock.calls.some(([cmd]) => cmd === "start_copy")).toBe(false);
+  });
+
+  it("mantém todos os arquivos selecionados ao soltar em uma pasta", async () => {
+    await open();
+    fireEvent.click(screen.getByLabelText("Selecionar Local.mov"));
+    fireEvent.click(screen.getByLabelText("Selecionar Beta.mov"));
+    const dataTransfer = makeDrag();
+    fireEvent.dragStart(screen.getByText("Local.mov"), { dataTransfer });
+    fireEvent.drop(screen.getByText("Brutos"), { dataTransfer });
+    const dialog = within(screen.getByRole("dialog", { name: "Confirmar cópia" }));
+    expect(dialog.getByText("2 arquivos · 3.9 KB")).toBeTruthy();
+    expect(dialog.getByText("Estúdio:/Brutos")).toBeTruthy();
+    expect(dialog.getByText("Local.mov")).toBeTruthy();
+    expect(dialog.getByText("Beta.mov")).toBeTruthy();
+    fireEvent.click(dialog.getByText("Voltar"));
+    expect(calls.mock.calls.some(([cmd]) => cmd === "start_copy")).toBe(false);
+  });
+
+  it("descarta o arraste se a origem mudou antes de soltar", async () => {
+    await open();
+    const dataTransfer = makeDrag();
+    fireEvent.dragStart(screen.getByText("Local.mov"), { dataTransfer });
+    fireEvent.click(screen.getByText("Destino"));
+    await screen.findByText("teste.wav");
+    fireEvent.drop(drivePanel(), { dataTransfer });
+    expect(screen.getByText(/A pasta de origem mudou/)).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("arrastar do Mac para o Drive abre a confirmação", async () => {
+    await open();
+    const dataTransfer = makeDrag();
     fireEvent.dragStart(screen.getByText("Local.mov"), { dataTransfer });
     fireEvent.dragOver(drivePanel(), { dataTransfer });
     fireEvent.drop(drivePanel(), { dataTransfer });
@@ -407,5 +474,45 @@ describe("Transferências", () => {
     expect(
       calls.mock.calls.some(([cmd]) => /delete|remove|purge/i.test(String(cmd))),
     ).toBe(false);
+  });
+});
+
+describe("Histórico após reabrir o RSend", () => {
+  const request = {
+    root: "/Users/teste/SSD", local: [], remote: [], drive: "Estúdio",
+    names: ["Brutos"], upload: false, parallel: 8, mbps: 0,
+  };
+  const saved = {
+    id: "qa", kind: "copy", finishedAt: "2026-12-31T09:00:00Z", status: "done",
+    title: "Baixar para o Mac", label: "Brutos", source: "Estúdio:",
+    destination: request.root, detail: "", transferredBytes: 10, totalBytes: 10,
+    files: 1, elapsedSeconds: 2, averageBps: 5, peakBps: 6, upload: false, request,
+  };
+
+  it("preserva o registro sem permitir repetir um pedido corrompido", () => {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify([
+      { ...saved, request: { ...request, names: [".."] } },
+      { ...saved, id: "ruim", elapsedSeconds: "2" },
+      saved,
+    ]));
+    const records = loadHistory();
+    expect(records).toHaveLength(2);
+    expect(records[0].request).toBeUndefined();
+    expect(records[1].request).toEqual(request);
+  });
+
+  it.each([
+    ["/Users/teste/Outro", "Estúdio", /selecione a pasta original/i],
+    [request.root, "Outro Drive", /conta original.*indisponível/i],
+  ] as const)("impede repetição no contexto errado (%s, %s)", async (root, drive, message) => {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify([
+      { ...saved, request: { ...request, root, drive } },
+    ]));
+    await open();
+    fireEvent.click(screen.getByText("Transferências"));
+    fireEvent.click(await screen.findByText("Refazer lote"));
+    expect(screen.queryByRole("dialog", { name: "Confirmar cópia" })).toBeNull();
+    expect(screen.getByText(message)).toBeTruthy();
+    expect(calls.mock.calls.some(([cmd]) => cmd === "start_copy")).toBe(false);
   });
 });

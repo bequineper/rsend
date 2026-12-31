@@ -131,7 +131,7 @@ export function Sidebar({ liveCount }: { liveCount?: number }) {
               </span>
             </span>
             <span className="tabular-nums text-zinc-500">
-              v{systemInfo?.version ?? "0.9.1"}
+              v{systemInfo?.version ?? "0.9.2"}
               {isDev ? " · DEV" : ""}
             </span>
           </div>

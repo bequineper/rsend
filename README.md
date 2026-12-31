@@ -1,10 +1,10 @@
-# RSend 0.9.1
+# RSend 0.9.2
 
 O instalador DMG para macOS Apple Silicon inclui o motor de transferência (`rclone v1.76.0`) e sua licença MIT, permitindo instalar e usar o RSend sem Terminal, Homebrew ou instalação manual de dependências. A prévia em navegador e o botão **Abrir demonstração** (exibido apenas em builds de desenvolvimento) usam dados simulados.
 
 ## Primeiro uso no Mac
 
-1. Em um Mac Apple Silicon com macOS 14 (Sonoma) ou superior, abra o DMG e arraste **RSend** para **Aplicativos**. Builds locais sem certificado Developer ID usam assinatura ad-hoc e não são notarizados pela Apple; para distribuição externa, consulte `docs/RELEASE_0.9.1.md`.
+1. Em um Mac Apple Silicon com macOS 26 ou superior, abra o DMG e arraste **RSend** para **Aplicativos**. Builds locais sem certificado Developer ID usam assinatura ad-hoc e não são notarizados pela Apple; para distribuição externa, consulte `docs/RELEASE_0.9.2.md`.
 2. Abra **Contas**. Se já houver uma conexão, escolha **Abrir no explorador**. Para criar outra, clique em **Conectar Google Drive**, dê um nome à conexão e confirme **Continuar com Google**. Confira a conta e as permissões no navegador. Volte ao RSend depois de autorizar. O rclone salva a autorização no arquivo de configuração do usuário. Não compartilhe esse arquivo. O acesso solicitado é amplo, incluindo leitura, edição, criação e exclusão. A autorização pode ser cancelada e expira após cinco minutos se não for concluída. Para configurações avançadas, use `rclone config` ou `/Applications/RSend.app/Contents/MacOS/rclone config` e atualize a lista. Não há diálogo para senha de configuração criptografada.
 3. Clique em **Escolher pasta** no painel esquerdo e selecione uma pasta de trabalho. Clique no nome de uma pasta para entrar e use a caixa de seleção para marcá-la. A pasta marcada é copiada com seu próprio nome.
 4. Comece com uma pasta pequena e sem nomes duplicados no Drive. Escolha uma pasta vazia no Mac, marque a pasta do Drive, clique em **Baixar** e confira os dois caminhos antes de confirmar. Você pode iniciar a cópia diretamente (**Confirmar download** / **Confirmar envio**) ou escolher **Adicionar à fila** para montar uma fila sequencial. Confira os arquivos e subpastas na chegada. Para testar **Enviar**, escolha uma pasta de teste separada no Drive.
@@ -47,7 +47,7 @@ Para um arquivo avulso a partir de 64 MiB, use banda livre, destino sem conflito
 
 ## Empacotamento para teste interno
 
-Execute `npm run dmg` em um Mac Apple Silicon. O script chama `scripts/prepare-rclone.sh` (que baixa o `rclone v1.76.0` oficial do GitHub Releases e sua licença MIT verificando os hashes SHA-256, sem depender de Homebrew), compila o pacote `RSend.app` + DMG em `src-tauri/target/release/bundle/dmg/` e executa automaticamente `scripts/verify-dmg.sh`. O instalador nunca inclui `rclone.conf`, tokens ou credenciais pessoais. Para assinatura Developer ID, notarização Apple e roteiro de testes beta, consulte `docs/RELEASE_0.9.1.md` e `docs/BETA_TESTING.md`.
+Execute `npm run dmg` em um Mac Apple Silicon. O script chama `scripts/prepare-rclone.sh` (que baixa o `rclone v1.76.0` oficial do GitHub Releases e sua licença MIT verificando os hashes SHA-256, sem depender de Homebrew), compila o pacote `RSend.app` + DMG em `src-tauri/target/release/bundle/dmg/` e executa automaticamente `scripts/verify-dmg.sh`. O instalador nunca inclui `rclone.conf`, tokens ou credenciais pessoais. Para assinatura Developer ID, notarização Apple e roteiro de testes beta, consulte `docs/RELEASE_0.9.2.md` e `docs/BETA_TESTING.md`.
 
 ## Desenvolvimento
 

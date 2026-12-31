@@ -208,7 +208,7 @@ export function Settings({
             <dl className="rs-about-grid">
               <dt>Versão</dt>
               <dd>
-                {appVersion || "0.9.1"}
+                {appVersion || "0.9.2"}
                 {isDev ? " · Desenvolvimento" : ""}
               </dd>
               <dt>Motor interno</dt>

@@ -31,14 +31,15 @@ interface Props {
   locked: boolean;
   canCopy: boolean;
   /** Recebe os nomes soltos sobre este painel e, se houver, a pasta de destino. */
-  onDrop?: (names: string[], folder?: string) => void;
+  onDrop?: (names: string[], source: string, folder?: string) => void;
   dropHint?: string;
   notice?: (text: string) => void;
   showHidden?: boolean;
   onToggleHidden?: () => void;
 }
 
-const DRAG_TYPE = "application/x-rsend-names";
+const FROM_MAC = "application/x-rsend-mac";
+const FROM_DRIVE = "application/x-rsend-drive";
 const PAGE = 200;
 const isVideo = (name: string) => /\.(mov|mp4|mxf|braw|avi|mkv)$/i.test(name);
 
@@ -244,12 +245,14 @@ export function Panel({
   const [page, setPage] = useState(0);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] }>();
   const [folder, setFolder] = useState(false);
-  const [dropping, setDropping] = useState(false);
+  const [dropFolder, setDropFolder] = useState<string | null>(null);
+  const dropping = dropFolder !== null;
   const count = p.entries.length;
   const max = Math.max(0, Math.ceil(count / PAGE) - 1);
   const current = Math.min(page, max);
   const selected = new Set(p.selected);
   const rows = p.entries.slice(current * PAGE, current * PAGE + PAGE);
+  const partialSize = p.selectedEntries.some((e) => e.IsDir || e.Size < 0);
   const selectedSize = p.selectedEntries.reduce(
     (sum, e) => sum + (e.IsDir || e.Size < 0 ? 0 : e.Size),
     0,
@@ -257,7 +260,7 @@ export function Panel({
   const rootName = cloud
     ? p.base || "Raiz"
     : p.base.split("/").filter(Boolean).pop() || "Raiz";
-  const allSelected = !!count && p.selected.length >= count;
+  const allSelected = !!count && p.entries.every((e) => selected.has(e.Name));
 
   const navigate = (parts: string[]) => {
     setPage(0);
@@ -336,18 +339,26 @@ export function Panel({
   const closeMenu = () => setMenu(undefined);
   const dragStart = (ev: React.DragEvent, e: Entry) => {
     const names = selected.has(e.Name) ? p.selected : [e.Name];
-    ev.dataTransfer.setData(DRAG_TYPE, JSON.stringify(names));
+    ev.dataTransfer.setData(cloud ? FROM_DRIVE : FROM_MAC, JSON.stringify({ names, source: p.path }));
     ev.dataTransfer.effectAllowed = "copy";
   };
-  const hasDrag = (ev: React.DragEvent) => ev.dataTransfer.types.includes(DRAG_TYPE);
-  const dropNames = (ev: React.DragEvent): string[] => {
+  const incoming = cloud ? FROM_MAC : FROM_DRIVE;
+  const hasDrag = (ev: React.DragEvent) => canCopy && ev.dataTransfer.types.includes(incoming);
+  const destinationFolder = (ev: React.DragEvent) =>
+    ev.target instanceof Element
+      ? ev.target.closest<HTMLElement>("[data-drop-folder]")?.dataset.dropFolder
+      : undefined;
+  const receiveDrop = (ev: React.DragEvent) => {
+    setDropFolder(null);
+    if (!onDrop || !hasDrag(ev)) return;
+    ev.preventDefault();
     try {
-      const names: unknown = JSON.parse(ev.dataTransfer.getData(DRAG_TYPE));
-      return Array.isArray(names)
-        ? names.filter((n): n is string => typeof n === "string" && !!n).slice(0, 5000)
-        : [];
+      const { names, source } = JSON.parse(ev.dataTransfer.getData(incoming));
+      if (typeof source !== "string" || !Array.isArray(names) || !names.length ||
+          !names.every((n) => typeof n === "string" && n.length > 0)) return;
+      onDrop(names, source, destinationFolder(ev));
     } catch {
-      return [];
+      notice?.("Não foi possível ler a seleção. Arraste os itens novamente.");
     }
   };
   const create = async (name: string) => {
@@ -404,22 +415,16 @@ export function Panel({
         if (!onDrop || !hasDrag(e)) return;
         e.preventDefault();
         e.dataTransfer.dropEffect = "copy";
-        setDropping(true);
+        setDropFolder(destinationFolder(e) ?? "");
       }}
       onDragLeave={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropping(false);
+        if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropFolder(null);
       }}
-      onDrop={(e) => {
-        if (!onDrop || !hasDrag(e)) return;
-        e.preventDefault();
-        setDropping(false);
-        const names = dropNames(e);
-        if (names.length) onDrop(names);
-      }}
+      onDrop={receiveDrop}
     >
       {dropping && onDrop && (
         <div className="rs-drop-overlay" aria-hidden="true">
-          {dropHint ?? "Solte para copiar para esta pasta"}
+          {dropFolder ? `Solte para copiar em “${dropFolder}”` : dropHint ?? "Solte para copiar para esta pasta"}
         </div>
       )}
       <div className="rs-tools">
@@ -668,11 +673,13 @@ export function Panel({
                     className={
                       "rs-cols rs-item" +
                       (isDestination ? " rs-cols-nosel" : "") +
-                      (chosen ? " chosen" : "")
+                      (chosen ? " chosen" : "") +
+                      (dropFolder === e.Name && e.IsDir ? " rs-drop-target" : "")
                     }
                     onClick={(ev) => rowClick(e, ev)}
                     onContextMenu={(ev) => menuFor(ev, e)}
-                    draggable={!!onDrop}
+                    data-drop-folder={e.IsDir ? e.Name : undefined}
+                    draggable={!!onDrop && canCopy}
                     onDragStart={(ev) => dragStart(ev, e)}
                   >
                     {!isDestination && (
@@ -722,7 +729,7 @@ export function Panel({
                 ? " · Pasta de destino"
                 : p.selected.length
                   ? ` · ${p.selected.length} selecionado${p.selected.length === 1 ? "" : "s"}${
-                      selectedSize ? " · " + formatBytes(selectedSize) : ""
+                      selectedSize || !partialSize ? " · " + formatBytes(selectedSize) + (partialSize ? " parcial" : "") : ""
                     }`
                   : " · nada selecionado"}
             </span>
