@@ -1,5 +1,10 @@
 pub mod auth;
 pub mod clone;
+pub mod adaptive;
+pub mod metrics;
+pub mod net_sim;
+pub mod rclone_opt;
+pub mod resource;
 mod tuning;
 mod upload;
 // A interface escolhe nomes relativos. Só o seletor nativo concede uma raiz local.
@@ -1344,6 +1349,17 @@ mod tests {
             let req=serde_json::from_value(serde_json::json!({"sourceDrive":"Mídia","destinationDrive":"Arquivo","sourceParts":[],"destinationParts":[],"names":["clips","som.wav"],"parallel":2})).unwrap();
             f.tool.clone_drive(req, &f.engine)
         };
+        // Em macOS APFS o backend `local` expõe Features.Copy = true (clonefile);
+        // em filesystems Linux sem reflink, `rclone backend features` retorna Copy = false.
+        let features_raw = f
+            .tool
+            .query("backend", &["features", "--", "Arquivo:"], None)
+            .unwrap();
+        let features: Value = serde_json::from_slice(&features_raw).unwrap();
+        if features["Features"]["Copy"] != true {
+            assert!(run().unwrap_err().contains("Clonagem indisponível"));
+            return;
+        }
         run().unwrap();
         assert!(dst.join("clips/vazia").is_dir());
         assert_eq!(fs::read(dst.join("clips/cena.mov")).unwrap(), b"cena");

@@ -57,11 +57,15 @@ pub fn start_clone(engine: State<'_, Engine>, request: CloneRequest) -> Result<J
 }
 
 fn check_capability(version: &str, features: &Value) -> Result<()> {
-    // v1.75.2: para objetos Drive comuns com Copy e AcrossConfigs, o backend
-    // chama Files.Copy. Outros tipos ou versões precisam de revisão antes de uso.
-    if version.lines().next() != Some("rclone v1.75.2") || features["Features"]["Copy"] != true {
+    // Versões revisadas (v1.75.2 e v1.76.0): para objetos Drive comuns com Copy e
+    // AcrossConfigs, o backend chama Files.Copy. Outras versões precisam de revisão.
+    let parsed = resource::RcloneVersion::parse(version);
+    if !parsed.is_some_and(resource::RcloneVersion::is_reviewed_for_clone)
+        || features["Features"]["Copy"] != true
+    {
         return Err(
-            "Clonagem indisponível. Use rclone v1.75.2 com suporte à cópia no servidor.".into(),
+            "Clonagem indisponível. Use rclone v1.75.2 ou v1.76.0 com suporte à cópia no servidor."
+                .into(),
         );
     }
     Ok(())
@@ -235,6 +239,7 @@ mod tests {
     fn require_reviewed_version_and_server_copy() {
         let features = json!({"Features":{"Copy":true}});
         assert!(check_capability("rclone v1.75.2", &features).is_ok());
+        assert!(check_capability("rclone v1.76.0", &features).is_ok());
         assert!(check_capability("rclone v1.75.3", &features).is_err());
         assert!(check_capability("rclone v1.75.2", &json!({"Features":{"Copy":false}})).is_err());
         let args = clone_args(4);
