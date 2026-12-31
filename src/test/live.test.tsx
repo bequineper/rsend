@@ -9,6 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import { Live } from "../live/Live";
+import { ONBOARDING_KEY } from "../live/Onboarding";
 import { useAppStore } from "../store/useAppStore";
 import { invoke } from "@tauri-apps/api/core";
 
@@ -16,7 +17,10 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(async () => () => {}),
 }));
-vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
+vi.mock("@tauri-apps/plugin-opener", () => ({
+  openUrl: vi.fn(),
+  revealItemInDir: vi.fn(async () => undefined),
+}));
 const calls = vi.mocked(invoke);
 const initial = { version: "rclone v1.75.2", root: null, drives: ["Estúdio"] };
 const entry = (Name: string, IsDir = false) => ({
@@ -45,6 +49,7 @@ let running = false;
 beforeEach(() => {
   running = false;
   localStorage.clear();
+  localStorage.setItem(ONBOARDING_KEY, "done");
   useAppStore.setState(useAppStore.getInitialState(), true);
   calls.mockReset();
   calls.mockImplementation(async (cmd, args) => {

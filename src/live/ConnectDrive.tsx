@@ -1,19 +1,28 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 
-export function ConnectDrive({ close }: { close: (name?: string) => void }) {
-  const [name, setName] = useState("");
+export function ConnectDrive({
+  close,
+  reconnect,
+}: {
+  close: (name?: string) => void;
+  /** Nome de uma conexão existente para renovar a autorização. */
+  reconnect?: string;
+}) {
+  const [name, setName] = useState(reconnect ?? "");
   const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState("");
   const [canceling, setCanceling] = useState(false);
+  const target = reconnect ?? name.trim();
 
   async function connect() {
-    if (waiting || !name.trim()) return;
+    if (waiting || !target) return;
     setError("");
     setWaiting(true);
     try {
-      await invoke("connect_drive", { name: name.trim() });
-      close(name.trim());
+      if (reconnect) await invoke("reconnect_drive", { name: reconnect });
+      else await invoke("connect_drive", { name: target });
+      close(target);
     } catch (e) {
       setError(String(e));
       setWaiting(false);
@@ -42,27 +51,34 @@ export function ConnectDrive({ close }: { close: (name?: string) => void }) {
         className="rs-card rs-confirm"
         role="dialog"
         aria-modal="true"
-        aria-label="Conectar Google Drive"
+        aria-label={reconnect ? "Reconectar Google Drive" : "Conectar Google Drive"}
         onSubmit={(e) => {
           e.preventDefault();
           void connect();
         }}
       >
-        <h2>Conectar Google Drive</h2>
-        <label className="rs-login-label">
-          Nome da conexão
-          <input
-            autoFocus
-            required
-            minLength={2}
-            maxLength={48}
-            value={name}
-            disabled={waiting}
-            placeholder="Ex. RIVE Produção"
-            autoComplete="off"
-            onChange={(e) => setName(e.target.value)}
-          />
-        </label>
+        <h2>{reconnect ? `Reconectar “${reconnect}”` : "Conectar Google Drive"}</h2>
+        {reconnect ? (
+          <p>
+            O RSend vai abrir o Google no navegador para renovar a autorização desta conexão. A
+            configuração do rclone não é alterada.
+          </p>
+        ) : (
+          <label className="rs-login-label">
+            Nome da conexão
+            <input
+              autoFocus
+              required
+              minLength={2}
+              maxLength={48}
+              value={name}
+              disabled={waiting}
+              placeholder="Ex. RIVE Produção"
+              autoComplete="off"
+              onChange={(e) => setName(e.target.value)}
+            />
+          </label>
+        )}
         <p>
           O Google vai abrir no navegador. Escolha a conta e confira a permissão
           para ver, editar, criar e excluir arquivos do Drive. O RSend usa esse
@@ -96,9 +112,9 @@ export function ConnectDrive({ close }: { close: (name?: string) => void }) {
           <button
             type="submit"
             className="rs-action rs-right"
-            disabled={waiting || name.trim().length < 2}
+            disabled={waiting || target.length < 2}
           >
-            Continuar com Google
+            {reconnect ? "Reconectar com Google" : "Continuar com Google"}
           </button>
         </div>
       </form>

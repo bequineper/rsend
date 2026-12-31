@@ -1,26 +1,26 @@
-import { Performance } from "./Performance";
-import { PerformanceLab } from "./PerformanceLab";
-import { SpeedChart } from "./SpeedChart";
-import { loadPreferences, storageKey } from "./tuning";
 import { ConnectDrive } from "./ConnectDrive";
+import { Accounts } from "./Accounts";
+import { Onboarding, markOnboardingDone, onboardingDone, resetOnboarding } from "./Onboarding";
+import { Settings } from "./Settings";
+import { Transfers } from "./Transfers";
+import {
+  clearHistory,
+  loadHistory,
+  pushHistory,
+  recordFromJob,
+  type HistoryRecord,
+} from "./history";
+import { loadPreferences, storageKey } from "./tuning";
 import type { CloneRequest } from "./browser";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { openUrl } from "@tauri-apps/plugin-opener";
-import {
-  ArrowLeftRight,
-  CircleCheck,
-  Cloud,
-  FolderOpen,
-  RefreshCw,
-  X,
-} from "lucide-react";
+import { X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Sidebar } from "../components/Sidebar";
 import { useAppStore } from "../store/useAppStore";
-import { formatBytes, formatEta } from "../utils/format";
+import { formatBytes } from "../utils/format";
 import { Panel } from "./Panel";
-import { QueueConfirmModal, QueueSection } from "./QueueSection";
+import { QueueConfirmModal } from "./QueueSection";
 import { usePane, type Job, type Request, type Setup } from "./browser";
 import {
   checkBatchEligibility,
@@ -39,30 +39,31 @@ import "./live.css";
 const headings = {
   explorer: [
     "Explorador",
-    "Marque os itens para copiar. Clique no nome de uma pasta para abrir.",
+    "Marque os itens para copiar ou arraste entre os painéis. Shift seleciona um intervalo.",
   ],
   transfers: [
     "Transferências",
-    "Acompanhe o lote atual, o último lote e a fila sequencial.",
+    "Acompanhe a transferência atual, a fila sequencial e o histórico.",
   ],
   accounts: [
-    "Contas e volumes",
-    "Use uma conexão Google Drive já configurada no rclone deste Mac.",
+    "Contas",
+    "Contas Google Drive, espaço usado e volumes do Mac.",
   ],
   settings: [
     "Configurações",
-    "Os ajustes ficam neste Mac e valem para novos lotes. A fila mantém os ajustes originais.",
+    "Ajustes deste Mac. Valem para novos lotes; a fila mantém os ajustes originais.",
   ],
   clone: ["", ""],
 };
-const guide = "https://rclone.org/drive/#making-your-own-client-id";
+
+type Login = false | { mode: "new" } | { mode: "reconnect"; drive: string };
 
 export function Live({ onDemo }: { onDemo: () => void }) {
-  const { activeTab: tab, setActiveTab: go } = useAppStore();
-  const mac = usePane(false),
-    cloud = usePane(true);
-  const origin = usePane(true),
-    destination = usePane(true);
+  const { activeTab: tab, setActiveTab: go, systemInfo } = useAppStore();
+  const mac = usePane(false, "", "mac"),
+    cloud = usePane(true, "", "cloud");
+  const origin = usePane(true, "", "origin"),
+    destination = usePane(true, "", "destination");
   const [cloning, setCloning] = useState(false);
   const [clone, setClone] = useState<CloneRequest>();
   const [setup, setSetup] = useState<Setup>();
@@ -80,13 +81,16 @@ export function Live({ onDemo }: { onDemo: () => void }) {
     }
   }, [prefs]);
   const [pending, confirm] = useState<Request>();
-  const [login, setLogin] = useState(false);
+  const [login, setLogin] = useState<Login>(false);
   const [connected, setConnected] = useState("");
   const [busy, setBusy] = useState(false);
   const [job, setJob] = useState<Job>();
   const [checked, check] = useState(false);
   const [revision, refresh] = useState(0);
   const [pollError, pollFailed] = useState("");
+  const [history, setHistory] = useState<HistoryRecord[]>(() => loadHistory());
+  const [intro, setIntro] = useState(() => !onboardingDone());
+  const [showBadge, setShowBadge] = useState(true);
 
   const [storageFailed, setStorageFailed] = useState(false);
   const [initialQueue] = useState(() => loadQueue());
@@ -126,15 +130,18 @@ export function Live({ onDemo }: { onDemo: () => void }) {
   pollErrorRef.current = pollError;
   const launchingQueueRef = useRef(false);
   const handledJobRef = useRef<Job | undefined>(undefined);
+  /** Pedido do último lote iniciado, usado no histórico e em "Refazer lote". */
+  const lastRun = useRef<{ kind: "copy" | "clone"; request?: Request } | undefined>(undefined);
 
   const locked =
-    login ||
+    login !== false ||
     busy ||
     !!job?.active ||
     !!queueActiveId ||
     !checked ||
     loading ||
-    !!pollError;
+    !!pollError ||
+    intro;
   const canCopy = !locked && mac.ready && cloud.ready;
   const fail = (e: unknown) => showError(String(e));
 
@@ -183,6 +190,12 @@ export function Live({ onDemo }: { onDemo: () => void }) {
         if (next.id) {
           setJob(next);
           if (!next.active && job?.active) {
+            const run = lastRun.current;
+            lastRun.current = undefined;
+            if (run) {
+              const record = recordFromJob(next, run.kind, run.request);
+              setHistory((prev) => pushHistory(prev, record));
+            }
             if (cloning) {
               origin.refresh();
               destination.refresh();
@@ -252,6 +265,7 @@ export function Live({ onDemo }: { onDemo: () => void }) {
     );
     try {
       const next = await invoke<Job>("start_copy", { request: item.request });
+      lastRun.current = { kind: "copy", request: item.request };
       setJob(next);
       go("transfers");
     } catch (e) {
@@ -401,6 +415,7 @@ export function Live({ onDemo }: { onDemo: () => void }) {
     showError("");
     try {
       const next = await invoke<Job>("start_clone", { request: clone });
+      lastRun.current = { kind: "clone" };
       setJob(next);
       origin.select([]);
       go("transfers");
@@ -411,9 +426,11 @@ export function Live({ onDemo }: { onDemo: () => void }) {
       setBusy(false);
     }
   }
-  function prepare(upload: boolean) {
+  function prepare(
+    upload: boolean,
+    names = upload ? mac.selected : cloud.selected,
+  ) {
     if (!canCopy) return;
-    const names = upload ? mac.selected : cloud.selected;
     if (!names.length) return;
     confirm({
       root: mac.base,
@@ -435,6 +452,7 @@ export function Live({ onDemo }: { onDemo: () => void }) {
     showError("");
     try {
       const next = await invoke<Job>("start_copy", { request: pending });
+      lastRun.current = { kind: "copy", request: pending };
       setJob(next);
       mac.select([]);
       cloud.select([]);
@@ -510,6 +528,9 @@ export function Live({ onDemo }: { onDemo: () => void }) {
       fail(e);
     }
   }
+  function retry(request: Request) {
+    if (!locked) confirm(request);
+  }
   const queuedItems = queueItems.filter((entry) => entry.status === "queued");
   const queueLiveCount = queueItems.filter(
     (entry) => entry.status === "queued" || entry.status === "running",
@@ -520,6 +541,8 @@ export function Live({ onDemo }: { onDemo: () => void }) {
     ? "Procurando rclone…"
     : setup?.version || "Verifique o rclone";
   const pendingPaths = pending ? formatRequestPaths(pending) : null;
+  const modalOpen =
+    login !== false || !!pending || !!queueConfirm || !!clone || intro;
   return (
     <div className="rs-live">
       <div
@@ -527,16 +550,13 @@ export function Live({ onDemo }: { onDemo: () => void }) {
         className="rive-titlebar"
         aria-hidden="true"
       />
-      <div
-        className="rs-body"
-        inert={login || !!pending || !!queueConfirm || !!clone}
-      >
-        <Sidebar liveCount={sidebarCount} />
+      <div className="rs-body" inert={modalOpen}>
+        <Sidebar liveCount={showBadge ? sidebarCount : 0} />
         <div className="rs-work">
           <div className="rs-bar" data-tauri-drag-region>
             <span>
               <i />
-              Arquivos reais
+              RSend
             </span>
             <button onClick={() => go("accounts")}>{connection}</button>
             <button className="rs-right" onClick={() => go("transfers")}>
@@ -550,9 +570,11 @@ export function Live({ onDemo }: { onDemo: () => void }) {
                     ? `Fila: ${queuedItems.length} lote(s)`
                     : "Sem cópias em andamento"}
             </button>
-            <button disabled={locked} onClick={onDemo}>
-              Abrir demonstração
-            </button>
+            {import.meta.env.DEV && (
+              <button disabled={locked} onClick={onDemo}>
+                Abrir demonstração
+              </button>
+            )}
           </div>
           <main>
             <header>
@@ -662,8 +684,7 @@ export function Live({ onDemo }: { onDemo: () => void }) {
                       />
                     </div>
                     <div className="rs-note">
-                      Cópia no Google Drive · Sem ZIP · Sem substituir itens
-                      existentes · Fora da fila do Mac
+                      Cópia no Google Drive, sem passar pelo Mac · Itens existentes são preservados
                     </div>
                   </>
                 ) : (
@@ -695,6 +716,9 @@ export function Live({ onDemo }: { onDemo: () => void }) {
                         pane={mac}
                         choose={pick}
                         copy={() => prepare(true)}
+                        notice={setExplorerNotice}
+                        onDrop={(names) => prepare(false, names)}
+                        dropHint="Solte para baixar para esta pasta"
                         canCopy={canCopy}
                         locked={locked || !setup}
                       />
@@ -703,173 +727,117 @@ export function Live({ onDemo }: { onDemo: () => void }) {
                         drives={setup?.drives ?? []}
                         choose={() => go("accounts")}
                         copy={() => prepare(false)}
+                        notice={setExplorerNotice}
+                        onDrop={(names) => prepare(true, names)}
+                        dropHint="Solte para enviar para esta pasta"
                         canCopy={canCopy}
                         locked={locked}
                       />
                     </div>
                     <div className="rs-note">
-                      Cópia sem ZIP · Arquivos existentes são preservados ·
-                      Atalhos, links simbólicos e documentos nativos do Google
-                      ficam de fora.
+                      Clique direito para mais ações · Arraste itens entre os painéis ·
+                      Arquivos existentes são preservados
                     </div>
                   </>
                 )}
               </>
             )}
             {tab === "accounts" && (
-              <div className="rs-stack">
-                <section className="rs-card">
-                  <div className="rs-line">
-                    <Cloud size={18} />
-                    <h2>Google Drive</h2>
-                    <button
-                      className="rs-secondary rs-right"
-                      disabled={locked}
-                      onClick={() => refresh((v) => v + 1)}
-                    >
-                      <RefreshCw size={14} />
-                      Atualizar
-                    </button>
-                  </div>
-                  <div className="rs-line">
-                    <button
-                      className="rs-action"
-                      disabled={locked || !setup}
-                      onClick={() => {
-                        setConnected("");
-                        setLogin(true);
-                      }}
-                    >
-                      Conectar Google Drive
-                    </button>
-                    {connected && (
-                      <span role="status">{connected} conectado.</span>
-                    )}
-                  </div>
-                  {!loading && !setup?.drives.length && (
-                    <p>
-                      Nenhuma conexão disponível. Conecte uma conta ou atualize
-                      a lista.
-                    </p>
-                  )}
-                  {setup?.drives.map((d) => (
-                    <div className="rs-line" key={d}>
-                      <span>{d}</span>
-                      <button
-                        className="rs-action rs-right"
-                        disabled={locked}
-                        onClick={() => {
-                          setCloning(false);
-                          cloud.choose(d);
-                          go("explorer");
-                        }}
-                      >
-                        Abrir no explorador
-                      </button>
-                    </div>
-                  ))}
-                  <p>
-                    Para configurar Drives compartilhados ou usar um cliente
-                    OAuth próprio, use <code>rclone config</code> e atualize a
-                    lista.
-                  </p>
-                  <button
-                    className="rs-link"
-                    onClick={() => void openUrl(guide).catch(fail)}
-                  >
-                    Guia oficial de configuração da API do Google ↗
-                  </button>
-                </section>
-                <section className="rs-card">
-                  <div className="rs-line">
-                    <FolderOpen size={17} />
-                    <h2>Mac e SSD externo</h2>
-                    <button
-                      className="rs-secondary rs-right"
-                      onClick={pick}
-                      disabled={locked || !setup}
-                    >
-                      Escolher pasta
-                    </button>
-                  </div>
-                  <p>{mac.base || "Nenhuma pasta escolhida nesta sessão."}</p>
-                </section>
-              </div>
+              <Accounts
+                setup={setup}
+                loading={loading}
+                locked={locked}
+                revision={revision}
+                macBase={mac.base}
+                connected={connected}
+                onRefresh={() => refresh((v) => v + 1)}
+                onConnectDrive={() => {
+                  setConnected("");
+                  setLogin({ mode: "new" });
+                }}
+                onReconnect={(drive) => setLogin({ mode: "reconnect", drive })}
+                onOpenDrive={(d) => {
+                  setCloning(false);
+                  cloud.choose(d);
+                  go("explorer");
+                }}
+                onPickFolder={pick}
+              />
             )}
             {tab === "settings" && (
-              <div className="rs-stack">
-                {prefsError && (
-                  <p role="alert" className="rs-warning">
-                    Não foi possível salvar os ajustes. Eles valem apenas nesta
-                    sessão.
-                  </p>
-                )}
-                <Performance prefs={prefs} change={setPrefs} />
-                <PerformanceLab />
-                <section className="rs-card">
-                  <h2>Proteção dos originais</h2>
-                  <p>
-                    O RSend só copia. O rclone compara tamanho e checksum quando
-                    disponível com --checksum e --immutable. Um conflito gera um
-                    aviso e pode deixar parte do lote já copiada. Lotes na fila
-                    exigem a mesma raiz Mac aprovada, o remote original e
-                    retomada manual por reprocessamento.
-                  </p>
-                  <p>
-                    O modo Drive → Drive exige duas conexões diferentes e acesso
-                    de leitura pela conta de destino.
-                  </p>
-                </section>
-              </div>
+              <Settings
+                prefs={prefs}
+                change={setPrefs}
+                prefsError={prefsError}
+                macBase={mac.base}
+                rcloneVersion={setup?.version}
+                appVersion={systemInfo?.version}
+                locked={locked}
+                showBadge={showBadge}
+                onShowBadge={setShowBadge}
+                onPickFolder={pickOnTransfers}
+                onReopenIntro={() => {
+                  resetOnboarding();
+                  setIntro(true);
+                }}
+                onOpenAccounts={() => go("accounts")}
+                onError={fail}
+              />
             )}
             {tab === "transfers" && (
-              <div className="rs-stack">
-                {job ? (
-                  <Progress job={job} cancel={cancel} />
-                ) : (
-                  <div className="rs-card rs-empty">
-                    <ArrowLeftRight size={24} />
-                    Nenhuma cópia nesta sessão.
-                  </div>
-                )}
-                <QueueSection
-                  items={queueItems}
-                  pauseAfterBatch={pauseAfterBatch}
-                  queueActiveId={queueActiveId}
-                  queueAutoAdvance={queueAutoAdvance}
-                  queueWasPaused={queueWasPaused}
-                  queueNotice={queueNotice}
-                  locked={locked}
-                  busy={busy}
-                  macRoot={mac.base}
-                  cloudDrive={cloud.base}
-                  availableDrives={setup?.drives ?? []}
-                  onTogglePauseAfterBatch={setPauseAfterBatch}
-                  onRequestStartQueue={requestStartQueue}
-                  onRequestReprocess={requestReprocess}
-                  onMoveItem={(id, direction) =>
-                    setQueueItems((prev) => moveQueueItem(prev, id, direction))
-                  }
-                  onRemoveItem={(id) =>
-                    setQueueItems((prev) => removeQueueItem(prev, id))
-                  }
-                  onClearCompleted={() =>
-                    setQueueItems((prev) => clearCompletedQueueItems(prev))
-                  }
-                  onPickMacRoot={pickOnTransfers}
-                  onSelectDrive={(drive) => cloud.choose(drive)}
-                  onDismissNotice={() => setQueueNotice("")}
-                />
-                <button className="rs-secondary" onClick={() => go("explorer")}>
-                  Voltar ao explorador
-                </button>
-              </div>
+              <Transfers
+                job={job}
+                onCancel={cancel}
+                onOpenExplorer={() => go("explorer")}
+                history={history}
+                onClearHistory={() => setHistory(clearHistory())}
+                onRetry={retry}
+                queue={{
+                  items: queueItems,
+                  pauseAfterBatch,
+                  queueActiveId,
+                  queueAutoAdvance,
+                  queueWasPaused,
+                  queueNotice,
+                  locked,
+                  busy,
+                  macRoot: mac.base,
+                  cloudDrive: cloud.base,
+                  availableDrives: setup?.drives ?? [],
+                  onTogglePauseAfterBatch: setPauseAfterBatch,
+                  onRequestStartQueue: requestStartQueue,
+                  onRequestReprocess: requestReprocess,
+                  onMoveItem: (id, direction) =>
+                    setQueueItems((prev) => moveQueueItem(prev, id, direction)),
+                  onRemoveItem: (id) =>
+                    setQueueItems((prev) => removeQueueItem(prev, id)),
+                  onClearCompleted: () =>
+                    setQueueItems((prev) => clearCompletedQueueItems(prev)),
+                  onPickMacRoot: pickOnTransfers,
+                  onSelectDrive: (drive) => cloud.choose(drive),
+                  onDismissNotice: () => setQueueNotice(""),
+                }}
+              />
             )}
           </main>
         </div>
       </div>
-      {login && (
+      {intro && !loading && setup && (
+        <Onboarding
+          drives={setup.drives}
+          macBase={mac.base}
+          locked={login !== false}
+          onFinish={() => {
+            markOnboardingDone();
+            setIntro(false);
+          }}
+          onPickFolder={() => void pickFolder(true)}
+          onConnectDrive={() => setLogin({ mode: "new" })}
+        />
+      )}
+      {login !== false && (
         <ConnectDrive
+          reconnect={login.mode === "reconnect" ? login.drive : undefined}
           close={(name) => {
             setLogin(false);
             if (name) setConnected(name);
@@ -1006,117 +974,5 @@ export function Live({ onDemo }: { onDemo: () => void }) {
         />
       )}
     </div>
-  );
-}
-
-function Progress({ job: j, cancel }: { job: Job; cancel: () => void }) {
-  const percent =
-    j.total > 0 ? Math.min(100, Math.floor((100 * j.bytes) / j.total)) : 0;
-  const done = j.status === "done";
-  const transferred = Math.max(
-    0,
-    j.completedBytes + j.bytes - (j.resumedBytes ?? 0),
-  );
-  const mbits = (bytesPerSecond: number) =>
-    ((bytesPerSecond * 8) / 1e6).toLocaleString("pt-BR", {
-      maximumFractionDigits: 2,
-    }) + " Mbps";
-
-  return (
-    <section className="rs-card">
-      <div className="rs-line">
-        {done ? <CircleCheck size={17} /> : <ArrowLeftRight size={17} />}
-        <h2>
-          {j.active
-            ? "Em andamento"
-            : done
-              ? "Concluído"
-              : j.status === "failed"
-                ? "Erro na cópia"
-                : "Cancelado"}
-        </h2>
-        {j.active && (
-          <button className="rs-secondary rs-right" onClick={cancel}>
-            Cancelar cópia
-          </button>
-        )}
-      </div>
-      <p>
-        {j.source} → {j.destination}
-      </p>
-      <strong>
-        {j.groups > 0 && "Grupo " + j.group + " de " + j.groups + " · "}
-        {j.label}
-      </strong>
-      <progress
-        value={done ? 100 : j.total ? percent : !j.active ? 0 : undefined}
-        max={100}
-      />
-      <div className="rs-line">
-        {formatBytes(transferred)} transferidos · {j.completedFiles + j.files}{" "}
-        arquivo(s)
-        {j.active && (
-          <span className="rs-right">
-            {j.total ? percent + "% · " : ""}
-            {formatBytes(Math.max(0, Math.round(j.speed)))}/s ·{" "}
-            {((j.speed * 8) / 1000000).toFixed(1)} Mbps{" "}
-            {j.eta != null ? " · " + formatEta(j.eta) : ""}
-          </span>
-        )}
-      </div>
-      {!!j.resumedBytes && (
-        <p>{formatBytes(j.resumedBytes)} reaproveitados da tentativa anterior.</p>
-      )}
-      {(j.engine || j.protocol || !!j.activeConnections || !!j.peakMemoryBytes) && (
-        <div className="rs-telemetry-grid">
-          {j.engine && (
-            <span>
-              Motor <b>{j.engine}</b>
-            </span>
-          )}
-          {j.protocol && (
-            <span>
-              Protocolo <b>{j.protocol}</b>
-            </span>
-          )}
-          <span>
-            Conexões ativas <b>{j.activeConnections ?? 0}</b>
-          </span>
-          <span>
-            Memória buffers{" "}
-            <b>
-              {formatBytes(j.bufferMemoryBytes ?? 0)}
-              {j.peakMemoryBytes ? ` (pico ${formatBytes(j.peakMemoryBytes)})` : ""}
-            </b>
-          </span>
-          <span>
-            Retentativas / 429{" "}
-            <b>
-              {j.retries ?? 0} / {j.rateLimitHits ?? 0}
-            </b>
-          </span>
-          <span>
-            Saturação <b>{j.saturated ? "Atingida" : "Em ajuste"}</b>
-          </span>
-        </div>
-      )}
-      <SpeedChart samples={j.speedSamples} />
-      {!!j.elapsedSeconds && !j.cloudOnly && (
-        <div className="rs-rates">
-          <span>
-            Tempo total <b>{j.elapsedSeconds.toFixed(1)} s</b>
-          </span>
-          <span title="Inclui preparação e verificação">
-            Média <b>{mbits(transferred / j.elapsedSeconds)}</b>
-          </span>
-          <span>
-            Pico observado <b>{mbits(j.peakSpeed || 0)}</b>
-          </span>
-        </div>
-      )}
-      <p role="status" className={j.status === "failed" ? "rs-warning" : ""}>
-        {j.detail}
-      </p>
-    </section>
   );
 }

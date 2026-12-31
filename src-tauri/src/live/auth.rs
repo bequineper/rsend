@@ -53,14 +53,23 @@ fn authorize(engine: &Engine, name: &str) -> Result<()> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| MISSING)?;
+    await_login(&mut child, engine)?;
+    if !tool.drives()?.iter().any(|item| item == name) {
+        return Err(FAILED.into());
+    }
+    Ok(())
+}
+
+/// Aguarda o navegador concluir o login, respeitando cancelamento e limite de 5 minutos.
+fn await_login(child: &mut std::process::Child, engine: &Engine) -> Result<()> {
     let start = Instant::now();
     loop {
         match child.try_wait() {
-            Ok(Some(status)) if status.success() => break,
+            Ok(Some(status)) if status.success() => return Ok(()),
             Ok(Some(_)) => return Err(FAILED.into()),
             Ok(None) => {}
             Err(_) => {
-                stop_copy(&mut child);
+                stop_copy(child);
                 return Err(FAILED.into());
             }
         }
@@ -77,10 +86,46 @@ fn authorize(engine: &Engine, name: &str) -> Result<()> {
         }
         thread::sleep(Duration::from_millis(200));
     }
+}
+
+/// Renova a autorização de uma conexão existente sem recriar a configuração do rclone.
+fn reconnect(engine: &Engine, name: &str) -> Result<()> {
+    let tool = Tool::default();
     if !tool.drives()?.iter().any(|item| item == name) {
-        return Err(FAILED.into());
+        return Err("Conexão não encontrada no rclone. Atualize a lista.".into());
     }
-    Ok(())
+    if engine.lock().abort_login {
+        return Err(CANCELED.into());
+    }
+    let mut child = tool
+        .command("config")?
+        .args(["reconnect", &format!("{name}:"), "--no-output"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| MISSING)?;
+    await_login(&mut child, engine)
+}
+
+#[tauri::command]
+pub async fn reconnect_drive(engine: State<'_, Engine>, name: String) -> Result<()> {
+    validate_name(&name)?;
+    let worker = engine.inner().clone();
+    {
+        let mut data = worker.lock();
+        if data.connecting || data.job.active {
+            return Err("Aguarde a operação atual terminar.".into());
+        }
+        data.connecting = true;
+        data.abort_login = false;
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let result = std::panic::catch_unwind(|| reconnect(&worker, &name));
+        worker.lock().connecting = false;
+        result.unwrap_or_else(|_| Err(FAILED.into()))
+    })
+    .await
+    .map_err(|_| FAILED.to_owned())?
 }
 
 #[tauri::command]

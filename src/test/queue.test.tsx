@@ -10,6 +10,7 @@ import {
 } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
 import { Live } from "../live/Live";
+import { ONBOARDING_KEY } from "../live/Onboarding";
 import type { Job, Request } from "../live/browser";
 import {
   QUEUE_STORAGE_KEY,
@@ -27,7 +28,10 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(async () => () => {}),
 }));
-vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
+vi.mock("@tauri-apps/plugin-opener", () => ({
+  openUrl: vi.fn(),
+  revealItemInDir: vi.fn(async () => undefined),
+}));
 
 const calls = vi.mocked(invoke);
 
@@ -75,6 +79,7 @@ function makeJob(overrides: Partial<Job> = {}): Job {
 describe("RSend Fase 3 — Queue unit & validation", () => {
   beforeEach(() => {
     localStorage.clear();
+  localStorage.setItem(ONBOARDING_KEY, "done");
   });
 
   it("preserva a fila anterior quando o armazenamento está cheio", () => {
@@ -217,6 +222,7 @@ describe("RSend Fase 3 — Live Queue Integration", () => {
 
   beforeEach(() => {
     localStorage.clear();
+  localStorage.setItem(ONBOARDING_KEY, "done");
     useAppStore.setState(useAppStore.getInitialState(), true);
     setupResponse = {
       version: "rclone v1.75.2",
