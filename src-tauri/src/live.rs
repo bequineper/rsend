@@ -2,9 +2,12 @@ pub mod auth;
 pub mod clone;
 pub mod adaptive;
 pub mod metrics;
+pub mod native_download;
+pub mod native_upload;
 pub mod net_sim;
 pub mod rclone_opt;
 pub mod resource;
+pub mod selector;
 mod tuning;
 mod upload;
 // A interface escolhe nomes relativos. Só o seletor nativo concede uma raiz local.
