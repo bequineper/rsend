@@ -10,7 +10,7 @@
 
 use super::adaptive::{TransferDirection, WorkloadKind};
 use super::native_download::HttpProtocol;
-use super::resource::{PerformanceMode, SystemMemoryInfo, safe_payload_budget_bytes};
+use super::resource::{safe_payload_budget_bytes, PerformanceMode, SystemMemoryInfo};
 use serde::{Deserialize, Serialize};
 
 const MIB: u64 = 1024 * 1024;
@@ -21,6 +21,7 @@ pub enum EngineKind {
     #[default]
     Auto,
     NativeRust,
+    RclonePure,
     RcloneOptimized,
     RcloneLegacy,
 }
@@ -60,19 +61,18 @@ pub fn select_engine(ctx: &SelectionContext, mem: SystemMemoryInfo) -> EnginePla
         WorkloadKind::MixedBatch
     };
 
-    let payload_budget_bytes =
-        safe_payload_budget_bytes(mem, ctx.mode, ctx.custom_memory_mib);
+    let payload_budget_bytes = safe_payload_budget_bytes(mem, ctx.mode, ctx.custom_memory_mib);
 
     // Escolha explícita do usuário (ex.: Performance Lab ou modo Personalizado)
     if ctx.preferred_engine != EngineKind::Auto {
         let can_native = ctx.is_google_drive && ctx.is_single_file;
         let primary = if ctx.preferred_engine == EngineKind::NativeRust && !can_native {
-            EngineKind::RcloneOptimized
+            EngineKind::RclonePure
         } else {
             ctx.preferred_engine
         };
         let fallback = if primary == EngineKind::NativeRust {
-            Some(EngineKind::RcloneOptimized)
+            Some(EngineKind::RclonePure)
         } else {
             None
         };
@@ -86,47 +86,14 @@ pub fn select_engine(ctx: &SelectionContext, mem: SystemMemoryInfo) -> EnginePla
         };
     }
 
-    // Seleção automática baseada em evidências empíricas e segurança operacional
-    if !ctx.is_google_drive {
-        return EnginePlan {
-            primary: EngineKind::RcloneOptimized,
-            fallback: None,
-            workload,
-            protocol: HttpProtocol::Http1Only,
-            payload_budget_bytes,
-            reason: "Destino/origem não é Google Drive: rclone otimizado cobre o backend com segurança."
-                .into(),
-        };
-    }
-
-    if ctx.is_single_file && ctx.total_bytes >= 16 * MIB {
-        let reason = match ctx.direction {
-            TransferDirection::Download => {
-                "Arquivo grande no Drive: motor nativo Rust usa Range paralelo, dynamic tail splitting e retomada multi-stream (substituindo o cat single-stream)."
-            }
-            TransferDirection::Upload => {
-                "Arquivo grande no Drive: motor nativo Rust usa double-buffering e SHA-256 inline de passagem única com recuperação 308."
-            }
-        };
-        return EnginePlan {
-            primary: EngineKind::NativeRust,
-            fallback: Some(EngineKind::RcloneOptimized),
-            workload,
-            // HTTP/1.1 é o padrão comprovado mais rápido/estável no Google Drive
-            protocol: HttpProtocol::Http1Only,
-            payload_budget_bytes,
-            reason: reason.into(),
-        };
-    }
-
+    // Conservador até haver benchmarks reais comparáveis para esta conexão.
     EnginePlan {
-        primary: EngineKind::RcloneOptimized,
-        fallback: Some(EngineKind::RcloneLegacy),
+        primary: EngineKind::RclonePure,
+        fallback: None,
         workload,
-        protocol: HttpProtocol::Http1Only,
+        protocol: ctx.protocol,
         payload_budget_bytes,
-        reason: "Lote de múltiplos arquivos/pastas ou arquivo pequeno: rclone otimizado com pacer ajustado e mmap maximiza concorrência entre arquivos."
-            .into(),
+        reason: "Rclone padrão priorizado; Rust é experimental".into(),
     }
 }
 
@@ -135,7 +102,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn selects_native_for_large_single_drive_files_and_rclone_for_batches() {
+    fn auto_prioritizes_rclone_pure_for_files_and_batches() {
         let mem = SystemMemoryInfo::default();
         let single_dl = SelectionContext {
             direction: TransferDirection::Download,
@@ -150,8 +117,8 @@ mod tests {
             custom_memory_mib: None,
         };
         let plan_dl = select_engine(&single_dl, mem);
-        assert_eq!(plan_dl.primary, EngineKind::NativeRust);
-        assert_eq!(plan_dl.fallback, Some(EngineKind::RcloneOptimized));
+        assert_eq!(plan_dl.primary, EngineKind::RclonePure);
+        assert_eq!(plan_dl.fallback, None);
         assert_eq!(plan_dl.workload, WorkloadKind::SingleLarge);
 
         let batch = SelectionContext {
@@ -161,7 +128,16 @@ mod tests {
             ..single_dl
         };
         let plan_batch = select_engine(&batch, mem);
-        assert_eq!(plan_batch.primary, EngineKind::RcloneOptimized);
+        assert_eq!(plan_batch.primary, EngineKind::RclonePure);
         assert_eq!(plan_batch.workload, WorkloadKind::SmallBatch);
+        let ineligible = SelectionContext {
+            preferred_engine: EngineKind::NativeRust,
+            is_google_drive: false,
+            ..batch
+        };
+        assert_eq!(
+            select_engine(&ineligible, mem).primary,
+            EngineKind::RclonePure
+        );
     }
 }

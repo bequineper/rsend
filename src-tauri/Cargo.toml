@@ -4,6 +4,7 @@ version = "0.6.0"
 description = "RSend • Transferência de arquivos da RIVE"
 authors = ["RIVE"]
 edition = "2024"
+default-run = "rsend"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -43,3 +44,9 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+[features]
+benchmark-cli = []
+[[bin]]
+name = "rsend-benchmark"
+path = "src/bin/rsend-benchmark.rs"
+required-features = ["benchmark-cli"]

@@ -1,6 +1,6 @@
+pub mod adaptive;
 pub mod auth;
 pub mod clone;
-pub mod adaptive;
 pub mod metrics;
 pub mod native_download;
 pub mod native_upload;
@@ -484,9 +484,7 @@ fn stats(engine: &Engine, json: &Value) {
     if let Some(errs) = json["errors"].as_u64() {
         j.retries = j.retries.max(errs as u32);
     }
-    let elapsed_ms = j
-        .started
-        .map_or(0, |s| s.elapsed().as_millis() as u64);
+    let elapsed_ms = j.started.map_or(0, |s| s.elapsed().as_millis() as u64);
     if j.speed > 0.0 || !j.speed_samples.is_empty() {
         if j.speed_samples.len() >= metrics::MAX_SPEED_SAMPLES {
             j.speed_samples.remove(0);
@@ -618,6 +616,14 @@ fn rclone_profile(upload: bool, mbps: u32, parallel: u8) -> RcloneProfile {
 
 fn copy_args(r: &Request, files: usize) -> Vec<String> {
     let (profile, extra) = tuning::settings(r, files);
+    let pure = matches!(
+        r.tuning
+            .as_ref()
+            .map_or(selector::EngineKind::Auto, tuning::Tuning::engine),
+        selector::EngineKind::Auto
+            | selector::EngineKind::RclonePure
+            | selector::EngineKind::NativeRust
+    );
     let has_files = files > 0;
     let mut args = vec![
         "--immutable".into(),
@@ -626,27 +632,30 @@ fn copy_args(r: &Request, files: usize) -> Vec<String> {
         "--no-update-modtime".into(),
         "--drive-skip-shortcuts".into(),
         "--drive-skip-gdocs".into(),
-        format!("--buffer-size={}M", profile.buffer_size_mib),
-        format!("--drive-chunk-size={}M", profile.drive_chunk_size_mib),
-        format!("--multi-thread-streams={}", profile.multi_thread_streams),
-        format!("--checkers={}", profile.checkers),
-        format!("--transfers={}", profile.transfers),
-        "--retries-sleep=1s".into(),
         "--stats=1s".into(),
         "--use-json-log".into(),
         "--stats-log-level=NOTICE".into(),
         "--log-level=NOTICE".into(),
     ];
-    args.extend(extra);
+    if !pure {
+        args.extend([
+            format!("--buffer-size={}M", profile.buffer_size_mib),
+            format!("--drive-chunk-size={}M", profile.drive_chunk_size_mib),
+            format!("--multi-thread-streams={}", profile.multi_thread_streams),
+            format!("--checkers={}", profile.checkers),
+            format!("--transfers={}", profile.transfers),
+            "--retries-sleep=1s".into(),
+        ]);
+        args.extend(extra);
+    }
     if r.mbps > 0 {
         args.push(format!("--bwlimit={}B", u64::from(r.mbps) * 125_000));
     }
     if has_files {
-        args.extend([
-            "--files-from-raw".into(),
-            "-".into(),
-            "--no-traverse".into(),
-        ]);
+        args.extend(["--files-from-raw".into(), "-".into()]);
+        if !pure {
+            args.push("--no-traverse".into());
+        }
     } else {
         args.push("--create-empty-src-dirs".into());
         if r.upload {
@@ -784,10 +793,10 @@ impl Tool {
                     .tuning
                     .as_ref()
                     .map_or(selector::EngineKind::Auto, tuning::Tuning::engine);
-                let proto = r
-                    .tuning
-                    .as_ref()
-                    .map_or(native_download::HttpProtocol::Http1Only, tuning::Tuning::protocol);
+                let proto = r.tuning.as_ref().map_or(
+                    native_download::HttpProtocol::Http1Only,
+                    tuning::Tuning::protocol,
+                );
                 let plan = selector::select_engine(
                     &selector::SelectionContext {
                         direction: adaptive::TransferDirection::Upload,
@@ -810,6 +819,7 @@ impl Tool {
                 }
                 if item.size >= 64 * 1024 * 1024
                     && r.tuning.as_ref().is_none_or(|t| t.resume())
+                    && pref == selector::EngineKind::RcloneLegacy
                     && self.resume_upload(&r, &path, &dst, &item.mod_time, engine)?
                 {
                     return Ok(());
@@ -830,10 +840,10 @@ impl Tool {
                     .tuning
                     .as_ref()
                     .map_or(selector::EngineKind::Auto, tuning::Tuning::engine);
-                let proto = r
-                    .tuning
-                    .as_ref()
-                    .map_or(native_download::HttpProtocol::Http1Only, tuning::Tuning::protocol);
+                let proto = r.tuning.as_ref().map_or(
+                    native_download::HttpProtocol::Http1Only,
+                    tuning::Tuning::protocol,
+                );
                 let plan = selector::select_engine(
                     &selector::SelectionContext {
                         direction: adaptive::TransferDirection::Download,
@@ -851,7 +861,15 @@ impl Tool {
                 );
                 if plan.primary == selector::EngineKind::NativeRust
                     && r.mbps == 0
-                    && self.try_native_drive_download(&r, &src, name, &path, item.size as u64, &plan, engine)?
+                    && self.try_native_drive_download(
+                        &r,
+                        &src,
+                        name,
+                        &path,
+                        item.size as u64,
+                        &plan,
+                        engine,
+                    )?
                 {
                     return Ok(());
                 }
@@ -907,14 +925,16 @@ impl Tool {
         }
         engine.lock().job.groups = groups.len();
         for (index, group) in groups.into_iter().enumerate() {
-            let rclone_engine_label = if r
+            let rclone_engine_label = match r
                 .tuning
                 .as_ref()
-                .is_some_and(|t| t.engine() == selector::EngineKind::RcloneLegacy)
+                .map_or(selector::EngineKind::Auto, tuning::Tuning::engine)
             {
-                "rclone-legacy"
-            } else {
-                "rclone-optimized"
+                selector::EngineKind::Auto
+                | selector::EngineKind::RclonePure
+                | selector::EngineKind::NativeRust => "rclone-pure",
+                selector::EngineKind::RcloneLegacy => "rclone-legacy",
+                _ => "rclone-optimized",
             };
             {
                 let mut data = engine.lock();
@@ -929,7 +949,12 @@ impl Tool {
                 j.group = index + 1;
                 j.label = group.label.clone();
                 j.engine = rclone_engine_label.into();
-                j.protocol = "HTTP/1.1".into();
+                j.protocol = if rclone_engine_label == "rclone-pure" {
+                    "rclone-default"
+                } else {
+                    "HTTP/1.1"
+                }
+                .into();
                 j.detail = "Copiando e comparando arquivos".into();
             }
             self.copy(group, &r, engine)?;
@@ -938,7 +963,11 @@ impl Tool {
     }
 
     /// Lê credenciais OAuth padrão de um remote `type = drive` sem expor segredos.
-    fn drive_bearer_and_root(&self, drive_name: &str, engine: &Engine) -> Result<Option<(String, String)>> {
+    fn drive_bearer_and_root(
+        &self,
+        drive_name: &str,
+        engine: &Engine,
+    ) -> Result<Option<(String, String)>> {
         #[cfg(test)]
         if self.config.is_none() {
             return Ok(None);
@@ -1122,8 +1151,9 @@ impl Tool {
                 j.active_connections = p.active_connections;
                 j.buffer_memory_bytes = p.buffer_memory_bytes;
                 j.peak_memory_bytes = j.peak_memory_bytes.max(p.buffer_memory_bytes);
-                j.eta = (p.speed_bps > 1.0)
-                    .then_some(p.total_bytes.saturating_sub(p.completed_bytes) as f64 / p.speed_bps);
+                j.eta = (p.speed_bps > 1.0).then_some(
+                    p.total_bytes.saturating_sub(p.completed_bytes) as f64 / p.speed_bps,
+                );
             },
         ));
 
@@ -1149,7 +1179,10 @@ impl Tool {
             Err(err) => {
                 engine.check()?;
                 // Se houve erro de integridade ou cancelamento, propaga; erros de protocolo caem para fallback rclone.
-                if err.contains("integridade") || err.contains("alterado") || err.contains("já existe") {
+                if err.contains("integridade")
+                    || err.contains("alterado")
+                    || err.contains("já existe")
+                {
                     Err(err)
                 } else {
                     Ok(false)
@@ -1171,7 +1204,10 @@ impl Tool {
         if !name
             .chars()
             .all(|c| c.is_alphanumeric() || " ._-()".contains(c))
-            || self.list(dst, Some(engine))?.iter().any(|i| i.name == *name)
+            || self
+                .list(dst, Some(engine))?
+                .iter()
+                .any(|i| i.name == *name)
         {
             return Ok(false);
         }
@@ -1223,7 +1259,8 @@ impl Tool {
                 native_download::HttpProtocol::Http2PriorKnowledge => "HTTP/2".into(),
                 _ => "HTTP/1.1".into(),
             };
-            j.detail = "Enviando com pipeline assíncrono e SHA-256 inline (motor nativo Rust)".into();
+            j.detail =
+                "Enviando com pipeline assíncrono e SHA-256 inline (motor nativo Rust)".into();
         }
 
         let cancel_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -1249,7 +1286,10 @@ impl Tool {
                     h.update(dst.as_bytes());
                     h.update(b"/");
                     h.update(name.as_bytes());
-                    h.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>()
+                    h.finalize()
+                        .iter()
+                        .map(|b| format!("{b:02x}"))
+                        .collect::<String>()
                 };
                 p.with_file_name(format!("upload-sessions/{key_hash}.json"))
             })
@@ -1830,6 +1870,16 @@ mod tests {
             tuning: None,
         };
         let upload_args = copy_args(&upload_req, 4);
+        for prefix in [
+            "--buffer-size=",
+            "--drive-chunk-size=",
+            "--multi-thread-streams=",
+            "--checkers=",
+            "--transfers=",
+            "--no-traverse",
+        ] {
+            assert!(!upload_args.iter().any(|a| a.starts_with(prefix)));
+        }
         for required in [
             "--immutable",
             "--checksum",
@@ -1837,13 +1887,7 @@ mod tests {
             "--no-update-modtime",
             "--drive-skip-shortcuts",
             "--drive-skip-gdocs",
-            "--buffer-size=16M",
-            "--drive-chunk-size=32M",
-            "--multi-thread-streams=1",
-            "--checkers=4",
-            "--transfers=4",
             "--files-from-raw",
-            "--no-traverse",
         ] {
             assert!(
                 upload_args.contains(&required.to_string()),
@@ -1852,6 +1896,11 @@ mod tests {
         }
         assert!(!upload_args.iter().any(|a| a.starts_with("--bwlimit=")));
         assert!(!upload_args.contains(&"--create-empty-src-dirs".to_string()));
+
+        // An experimental native transfer that cannot run must fall back to pure rclone.
+        let mut fallback_req = upload_req.clone();
+        fallback_req.tuning = Some(serde_json::from_value(serde_json::json!({"streams": 4, "checkers": 8, "buffer": 16, "uploadChunk": 8, "downloadChunk": 8, "cutoff": 32, "memory": 256, "retries": 3, "fastList": false, "resume": false, "engine": "native_rust"})).unwrap());
+        assert_eq!(copy_args(&fallback_req, 4), upload_args);
 
         let download_req = Request {
             root: PathBuf::from("/tmp/root"),
@@ -1865,14 +1914,19 @@ mod tests {
             tuning: None,
         };
         let download_args = copy_args(&download_req, 0);
+        for prefix in [
+            "--buffer-size=",
+            "--drive-chunk-size=",
+            "--multi-thread-streams=",
+            "--checkers=",
+            "--transfers=",
+            "--no-traverse",
+        ] {
+            assert!(!download_args.iter().any(|a| a.starts_with(prefix)));
+        }
         for required in [
             "--immutable",
             "--checksum",
-            "--buffer-size=8M",
-            "--drive-chunk-size=8M",
-            "--multi-thread-streams=1",
-            "--checkers=8",
-            "--transfers=8",
             "--bwlimit=25000000B",
             "--create-empty-src-dirs",
         ] {
@@ -1931,3 +1985,7 @@ mod tests {
         assert!(run().is_err());
     }
 }
+#[cfg(feature = "benchmark-cli")]
+mod bench_cli;
+#[cfg(feature = "benchmark-cli")]
+pub use bench_cli::benchmark_transfer;

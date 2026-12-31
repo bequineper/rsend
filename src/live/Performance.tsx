@@ -428,8 +428,9 @@ export function Performance({
                     tune({ engine: e.target.value as EngineKind })
                   }
                 >
-                  <option value="auto">Automático (Híbrido)</option>
-                  <option value="native_rust">Motor Nativo Rust</option>
+                  <option value="auto">Automático (Rclone padrão)</option>
+                  <option value="rclone_pure">Rclone Puro</option>
+              <option value="native_rust">Motor Nativo Rust (experimental)</option>
                   <option value="rclone_optimized">rclone otimizado</option>
                   <option value="rclone_legacy">rclone legado (comparação)</option>
                 </select>

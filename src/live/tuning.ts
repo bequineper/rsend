@@ -5,6 +5,7 @@ export type PerformanceMode =
   | "custom";
 export type EngineKind =
   | "auto"
+  | "rclone_pure"
   | "native_rust"
   | "rclone_optimized"
   | "rclone_legacy";
@@ -66,6 +67,7 @@ const validModes = new Set<PerformanceMode>([
 ]);
 const validEngines = new Set<EngineKind>([
   "auto",
+  "rclone_pure",
   "native_rust",
   "rclone_optimized",
   "rclone_legacy",

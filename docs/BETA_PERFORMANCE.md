@@ -1,0 +1,17 @@
+# RSend Beta: avaliação de motores
+
+## Política
+Auto usa Rclone Puro como linha de base conservadora. A escolha não é ainda um seletor adaptativo treinado. Rclone Puro omite os parâmetros artificiais de tuning, mas conserva --immutable e --checksum e a telemetria necessária: não é byte a byte idêntico a um comando sem flags. Rust permanece experimental. Puro e otimizado não acionam a retomada própria do app: tentativas e reinício seguem o comportamento do rclone. A via legada conserva a retomada própria; Rust usa seu mecanismo experimental. A equivalência de retomada após interrupções ainda requer validação real. Uma rodada não fundamenta promessa de igualdade ou superioridade.
+
+## Pesquisa complementar
+- [aria2](https://aria2.github.io/manual/en/html/aria2c.html): paraleliza HTTP por segmentos; o padrão de --max-connection-per-server é 1. É um transportador genérico, não um backend Drive completo; OAuth, limites, retomada, conflitos e integridade precisam de integração. Não foi integrado ou medido.
+- [libcurl multi](https://curl.se/libcurl/c/libcurl-multi.html): permite várias transferências simultâneas no mesmo thread e integração orientada a eventos. É uma biblioteca de transporte, não um motor Drive completo. Concorrência por si só não prova ganho.
+- [google-drive3 para Rust](https://docs.rs/google-drive3/latest/google_drive3/): cliente gerado da API Drive v3 com operações de arquivos, uploads e downloads. Não há evidência nesta avaliação de que seja mais rápido; exige benchmark de ponta a ponta e política de conflitos.
+- [Drive: downloads](https://developers.google.com/workspace/drive/api/guides/manage-downloads) e [uploads resumíveis](https://developers.google.com/workspace/drive/api/guides/manage-uploads): suportam respectivamente range para dados binários e protocolo resumível. Segmentação, retries e concorrência devem respeitar cotas e verificar integridade.
+- A pesquisa herdada em PERFORMANCE_RESEARCH.md contém referências adicionais a rclone/Go, reqwest/Rust, Hydra e outras abordagens. Nenhuma alternativa foi demonstrada superior aqui.
+
+## Método inicial
+scripts/benchmark_drive.py sem argumentos é dry-run. Com --run usa apenas RSend Testes, sandbox UUID novo, dados aleatórios de 500.000.000 bytes, quatro uploads e quatro downloads em ordem inversa, seguidos por um download direto via rclone para comparação com o terminal, SHA-256 e journal local. Interrompe aproximadamente ao atingir 4,7 GB de bytes observados nas interfaces de rede; tráfego de outros processos pode reduzir a margem. Não apaga o sandbox nem arquivos existentes. Logs não devem conter credenciais. Uma única rodada por variante é exploratória; replicar em condições estáveis antes de escolher automaticamente um vencedor.
+
+## Diferença 183 vs 67 Mbps
+Ainda não há causalidade estabelecida. Compilação debug vs release, variação da rede, configuração, paralelismo, HTTP, escrita em disco, hash, retries e medição de tempo são hipóteses a controlar. O número relatado é uma única rodada prévia e não prova que um mecanismo particular seja a causa.
