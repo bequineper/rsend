@@ -15,3 +15,6 @@ scripts/benchmark_drive.py sem argumentos é dry-run. Com --run usa apenas RSend
 
 ## Diferença 183 vs 67 Mbps
 Ainda não há causalidade estabelecida. Compilação debug vs release, variação da rede, configuração, paralelismo, HTTP, escrita em disco, hash, retries e medição de tempo são hipóteses a controlar. O número relatado é uma única rodada prévia e não prova que um mecanismo particular seja a causa.
+
+## Outra alternativa
+- [DriveSync / dsync](https://github.com/scaleninja/drivesync): cliente Rust focado em uma pasta local e uma pasta Drive. O README relata plano antes de mudanças, sem exclusão por padrão, MD5, transferências paralelas e uploads retomáveis. É uma hipótese para avaliação futura, não prova de superioridade; não foi instalado nem testado nesta etapa.
