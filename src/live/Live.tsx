@@ -14,7 +14,7 @@ import { loadPreferences, storageKey } from "./tuning";
 import type { CloneRequest, Pane } from "./browser";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { X } from "lucide-react";
+import { Keyboard, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Sidebar } from "../components/Sidebar";
 import { useAppStore } from "../store/useAppStore";
@@ -66,6 +66,37 @@ function loadShowHidden(): boolean {
   } catch {
     return false;
   }
+}
+
+function ExplorerShortcuts() {
+  const shortcuts = [
+    ["↑  ↓", "Percorrer os itens"],
+    ["Shift + ↑  ↓", "Ajustar o intervalo selecionado"],
+    ["Espaço", "Marcar ou desmarcar um item"],
+    ["Enter", "Abrir pasta ou marcar arquivo"],
+    ["⌘ ↑", "Subir uma pasta"],
+    ["⌥ ←  →", "Voltar ou avançar"],
+    ["⌘ F", "Buscar na pasta"],
+    ["⌘ A", "Selecionar todos os resultados"],
+    ["⇧ ⌘ N", "Criar pasta"],
+    ["Esc", "Limpar busca ou seleção"],
+  ];
+  return (
+    <>
+      <button className="rs-shortcut-trigger" popoverTarget="rs-shortcuts">
+        <Keyboard size={15} /> Atalhos
+      </button>
+      <div id="rs-shortcuts" popover="auto" role="region" aria-label="Atalhos do Explorador">
+        <strong>Atalhos do Explorador</strong>
+        <p>Clique no painel do Mac ou do Drive para usar os atalhos nele.</p>
+        <dl>
+          {shortcuts.map(([keys, action]) => (
+            <div key={keys}><dt>{action}</dt><dd><kbd>{keys}</kbd></dd></div>
+          ))}
+        </dl>
+      </div>
+    </>
+  );
 }
 
 function selectionSummary(request: Request, pane: Pane, path: string) {
@@ -812,9 +843,9 @@ export function Live({ onDemo }: { onDemo: () => void }) {
                         onToggleHidden={toggleShowHidden}
                       />
                     </div>
-                    <div className="rs-note">
-                      Clique direito para mais ações · Arraste itens entre os painéis ·
-                      Arquivos existentes são preservados
+                    <div className="rs-note rs-explorer-help">
+                      <span>Arraste itens entre os painéis · Arquivos existentes são preservados</span>
+                      <ExplorerShortcuts />
                     </div>
                   </>
                 )}

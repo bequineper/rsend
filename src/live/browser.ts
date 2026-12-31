@@ -160,6 +160,10 @@ export function isHiddenSystemEntry(name: string): boolean {
   return lower === "thumbs.db" || lower === "desktop.ini";
 }
 
+function searchText(text: string) {
+  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+}
+
 export function usePane(
   remote: boolean,
   initial = "",
@@ -296,10 +300,14 @@ export function usePane(
 
   const entries = useMemo(() => {
     if (!ready) return [];
-    const needle = query.trim().toLowerCase();
+    const terms = searchText(query).split(/\s+/).filter(Boolean);
     return (data?.entries ?? [])
       .filter((e) => showHidden || !isHiddenSystemEntry(e.Name))
-      .filter((e) => !needle || e.Name.toLowerCase().includes(needle))
+      .filter((e) => {
+        if (!terms.length) return true;
+        const name = searchText(e.Name);
+        return terms.every((term) => name.includes(term));
+      })
       .sort((a, b) => {
         if (a.IsDir !== b.IsDir) return a.IsDir ? -1 : 1;
         const diff =
@@ -327,7 +335,10 @@ export function usePane(
     () => select((prev) => [...new Set([...prev, ...visible])]),
     [visible],
   );
-  const selectNone = useCallback(() => select([]), []);
+  const selectNone = useCallback(() => {
+    anchor.current = null;
+    select([]);
+  }, []);
 
   /** Clique simples alterna; Shift seleciona o intervalo; Cmd/Ctrl alterna sem âncora. */
   const click = useCallback(

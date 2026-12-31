@@ -516,3 +516,83 @@ describe("Histórico após reabrir o RSend", () => {
     expect(calls.mock.calls.some(([cmd]) => cmd === "start_copy")).toBe(false);
   });
 });
+
+describe("Explorador por teclado", () => {
+  it("busca no painel ativo e Esc volta à lista sem afetar o outro painel", async () => {
+    await open();
+    fireEvent.click(screen.getByLabelText("Selecionar Brutos"));
+    fireEvent.keyDown(macPanel(), { key: "f", metaKey: true });
+    const search = screen.getByLabelText("Buscar no Mac");
+    expect(search).toHaveFocus();
+    fireEvent.change(search, { target: { value: "beta" } });
+    expect(screen.queryByText("Local.mov")).toBeNull();
+    fireEvent.keyDown(search, { key: "Escape" });
+    expect(search).toHaveValue("");
+    expect(screen.getByText("Local.mov")).toBeTruthy();
+    expect(screen.getByLabelText("Selecionar Brutos")).toBeChecked();
+  });
+
+  it("navega, alterna com espaço e ajusta o intervalo com Shift", async () => {
+    await open();
+    const beta = screen.getByText("Beta.mov").closest("button")!;
+    const gama = screen.getByText("Gama.mov").closest("button")!;
+    const local = screen.getByText("Local.mov").closest("button")!;
+    fireEvent.keyDown(macPanel(), { key: "ArrowDown" });
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    expect(beta).toHaveFocus();
+    fireEvent.keyDown(beta, { key: " " });
+    expect(screen.getByLabelText("Selecionar Beta.mov")).toBeChecked();
+    fireEvent.keyDown(beta, { key: "ArrowDown", shiftKey: true });
+    expect(gama).toHaveFocus();
+    fireEvent.keyDown(gama, { key: "ArrowDown", shiftKey: true });
+    expect(screen.getByLabelText("Selecionar Local.mov")).toBeChecked();
+    fireEvent.keyDown(local, { key: "ArrowUp", shiftKey: true });
+    expect(screen.getByLabelText("Selecionar Local.mov")).not.toBeChecked();
+    expect(screen.getByLabelText("Selecionar Gama.mov")).toBeChecked();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("abre a pasta com Enter e sobe com Cmd+↑ sem iniciar cópia", async () => {
+    await open();
+    fireEvent.keyDown(screen.getByText("Destino"), { key: "Enter" });
+    await screen.findByText("teste.wav");
+    fireEvent.keyDown(macPanel(), { key: "ArrowUp", metaKey: true });
+    await screen.findByText("Local.mov");
+    expect(calls.mock.calls.some(([cmd]) => cmd === "start_copy")).toBe(false);
+  });
+
+  it("atravessa 200 itens e encontra termos sem acentos em qualquer ordem", async () => {
+    await open();
+    const items = Array.from({ length: 201 }, (_, i) => entry(`Câmera Sul ${i + 1}.mov`));
+    calls.mockResolvedValueOnce(items);
+    fireEvent.click(within(macPanel()).getByTitle("Atualizar pasta"));
+    await screen.findByText("Câmera Sul 1.mov");
+    fireEvent.keyDown(screen.getByText("Câmera Sul 200.mov"), { key: "ArrowDown" });
+    expect((await screen.findByText("Câmera Sul 201.mov")).closest("button")).toHaveFocus();
+    fireEvent.change(screen.getByLabelText("Buscar no Mac"), { target: { value: "201 camera" } });
+    expect(names(macPanel())).toEqual(["Câmera Sul 201.mov"]);
+  });
+});
+
+describe("Foco do Explorador", () => {
+  it("preserva a edição na busca e desce ao primeiro resultado com a seta", async () => {
+    await open();
+    const input = screen.getByLabelText("Buscar no Mac");
+    fireEvent.change(input, { target: { value: "mov" } });
+    fireEvent.keyDown(input, { key: "a", metaKey: true });
+    expect(screen.getByLabelText("Selecionar Beta.mov")).not.toBeChecked();
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(screen.getByText("Beta.mov").closest("button")).toHaveFocus();
+  });
+
+  it("abre Nova pasta com o teclado sem interceptar a edição nem criar sem confirmação", async () => {
+    await open();
+    fireEvent.keyDown(drivePanel(), { key: "N", shiftKey: true, metaKey: true });
+    const dialog = within(screen.getByRole("dialog", { name: "Nova pasta" }));
+    const input = dialog.getByLabelText("Nome da pasta");
+    fireEvent.change(input, { target: { value: "RIVE" } });
+    fireEvent.keyDown(input, { key: "a", metaKey: true });
+    expect(screen.getByLabelText("Selecionar Brutos")).not.toBeChecked();
+    expect(calls.mock.calls.some(([cmd]) => cmd === "create_folder")).toBe(false);
+  });
+});

@@ -2,6 +2,12 @@
 
 Este documento existe para que qualquer engenheiro ou agente de IA continue o trabalho imediatamente sem precisar ler o histórico da conversa anterior.
 
+## Explorador 0.9.3 em desenvolvimento
+
+Branch `codex/explorador-093`, baseada em `codex/beta-qa` (952bd64). Interface real em `src/live/`. Busca por termos sem acentos, foco por painel, seleção de intervalo por teclado, navegação entre páginas e guia de atalhos. O pacote anterior continua em 0.9.2 até a próxima compilação nativa.
+
+Teste manual pendente no WebView do Mac. Em ambos os painéis, clique em uma linha, use ⌘F, busque uma palavra sem acentos, pressione ↓, marque com Espaço e estenda a seleção com Shift e as setas. Confira Enter e ⌘↑ em pastas, ⌥← e ⌥→ no histórico de navegação e ⇧⌘N seguido de Esc. Confirme que a seleção do outro painel não muda e que nenhum atalho inicia cópia sem confirmação.
+
 ## 0.1. Missão 0.9.1 — Primeiro Beta Distribuível (`manus/distribution-0.9.1`)
 - **Branch**: `manus/distribution-0.9.1`, criada de `manus/product-experience-0.9` (`093c692`). PR aberto contra `manus/product-experience-0.9`; nenhum merge feito.
 - **Distribuição**: `productName: "RSend"`, versão `0.9.1` sincronizada em todos os manifests/locks, `identifier: "com.rive.transfer.beta"` preservado, `minimumSystemVersion: "14.0"`, sidecar reproduzível `rclone v1.76.0` + licença MIT via `scripts/prepare-rclone.sh` com SHA-256 fixado, `scripts/dmg.sh` e `scripts/verify-dmg.sh` atualizados.

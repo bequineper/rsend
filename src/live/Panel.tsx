@@ -15,7 +15,7 @@ import {
   RefreshCw,
   Search,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { formatBytes } from "../utils/format";
 import type { Entry, Pane } from "./browser";
@@ -263,10 +263,13 @@ export function Panel({
   const allSelected = !!count && p.entries.every((e) => selected.has(e.Name));
 
   const navigate = (parts: string[]) => {
+    panel.current?.focus();
     setPage(0);
     p.navigate(parts);
   };
   const rowClick = (e: Entry, ev: React.MouseEvent) => {
+    // O WebKit pode deixar o foco fora do painel após um clique no botão.
+    if (ev.currentTarget instanceof HTMLButtonElement) ev.currentTarget.focus({ preventScroll: true });
     if (isDestination) {
       if (e.IsDir) navigate([...p.parts, e.Name]);
       return;
@@ -371,20 +374,102 @@ export function Panel({
     p.refresh();
     notice?.(`Pasta “${name}” criada.`);
   };
+  const panel = useRef<HTMLElement>(null);
+  const searchBox = useRef<HTMLInputElement>(null);
+  const crumbs = useRef<HTMLElement>(null);
+  const pendingFocus = useRef<number | null>(null);
+  const range = useRef<{ start: number; previous: string[] } | null>(null);
+
+  useLayoutEffect(() => {
+    setPage(0);
+    range.current = null;
+    pendingFocus.current = null;
+    if (crumbs.current) crumbs.current.scrollLeft = crumbs.current.scrollWidth;
+  }, [p.path, p.query, p.order, showHidden]);
+
+  const focusItem = (index: number) => {
+    const row = panel.current?.querySelector<HTMLElement>(`[data-entry-index="${index}"]`);
+    (row?.querySelector("button") ?? row)?.focus();
+  };
+  useLayoutEffect(() => {
+    if (pendingFocus.current === null) return;
+    focusItem(pendingFocus.current);
+    pendingFocus.current = null;
+  }, [current]);
+
   const keyDown = (ev: React.KeyboardEvent) => {
-    const tag = (ev.target as HTMLElement).tagName;
-    if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
-    if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "a" && !isDestination) {
+    if (menu || folder || ev.nativeEvent.isComposing || ev.defaultPrevented) return;
+    const target = ev.target as HTMLElement;
+    const mod = ev.metaKey || ev.ctrlKey;
+    const key = ev.key;
+    const row = target.closest<HTMLElement>("[data-entry-index]");
+    const index = row ? Number(row.dataset.entryIndex) : -1;
+    const entry = p.entries[index];
+    if (mod && key.toLowerCase() === "f" && searchBox.current) {
+      ev.preventDefault();
+      searchBox.current.focus();
+      searchBox.current.select();
+      return;
+    }
+    if (target === searchBox.current && key === "ArrowDown" && count && !mod && !ev.altKey) {
+      ev.preventDefault();
+      focusItem(current * PAGE);
+      return;
+    }
+    if (target === searchBox.current && key === "Escape") {
+      ev.preventDefault();
+      p.search("");
+      panel.current?.focus();
+      return;
+    }
+    if (target.tagName === "SELECT" || target.tagName === "TEXTAREA" ||
+        (target.tagName === "INPUT" && !row)) return;
+    if (!ev.shiftKey) range.current = null;
+    if (mod && key.toLowerCase() === "a" && !isDestination) {
       ev.preventDefault();
       p.selectAll();
-    } else if (ev.key === "Escape") {
+    } else if (key === "Escape") {
       p.selectNone();
-    } else if (ev.altKey && ev.key === "ArrowLeft") {
+    } else if (ev.altKey && key === "ArrowLeft") {
       ev.preventDefault();
+      panel.current?.focus();
       p.back();
-    } else if (ev.altKey && ev.key === "ArrowRight") {
+    } else if (ev.altKey && key === "ArrowRight") {
       ev.preventDefault();
+      panel.current?.focus();
       p.forward();
+    } else if (mod && key === "ArrowUp") {
+      ev.preventDefault();
+      if (p.parts.length) {
+        navigate(p.parts.slice(0, -1));
+      }
+    } else if (mod && ev.shiftKey && key.toLowerCase() === "n" && p.ready && !locked) {
+      ev.preventDefault();
+      setFolder(true);
+    } else if (entry && (key === "Enter" || (mod && key === "ArrowDown"))) {
+      ev.preventDefault();
+      if (entry.IsDir) {
+        navigate([...p.parts, entry.Name]);
+      } else if (!isDestination && !ev.repeat) p.click(entry.Name, {});
+    } else if (entry && key === " " && !isDestination) {
+      ev.preventDefault();
+      if (!ev.repeat) p.click(entry.Name, {});
+    } else if (!mod && !ev.altKey && count &&
+        ["ArrowUp", "ArrowDown", "Home", "End"].includes(key)) {
+      ev.preventDefault();
+      const next = key === "Home" ? 0 : key === "End" ? count - 1 :
+        index < 0 ? current * PAGE : Math.max(0, Math.min(count - 1, index + (key === "ArrowDown" ? 1 : -1)));
+      if (ev.shiftKey && !isDestination) {
+        range.current ??= { start: index < 0 ? next : index, previous: p.selected };
+        const { start, previous } = range.current;
+        const names = p.visible.slice(Math.min(start, next), Math.max(start, next) + 1);
+        p.select([...new Set([...previous, ...names])]);
+      }
+      if (Math.floor(next / PAGE) === current) focusItem(next);
+      else {
+        pendingFocus.current = next;
+        setPage(Math.floor(next / PAGE));
+      }
     }
   };
   const sortHeader = (field: "Name" | "Size" | "ModTime", label: string) => (
@@ -409,6 +494,13 @@ export function Panel({
       className={
         "rs-panel" + (dropping && onDrop ? " rs-panel-dropping" : "")
       }
+      ref={panel}
+      tabIndex={0}
+      onPointerDown={(event) => {
+        range.current = null;
+        if (menu || folder || !(event.target instanceof Element)) return;
+        if (!event.target.closest("input, select, button, label")) panel.current?.focus({ preventScroll: true });
+      }}
       aria-label={panelLabel}
       onKeyDown={keyDown}
       onDragOver={(e) => {
@@ -486,7 +578,7 @@ export function Panel({
         <button
           className="rs-icon"
           aria-label="Nova pasta"
-          title="Nova pasta"
+          title="Nova pasta (⇧⌘N)"
           disabled={!p.base || locked}
           onClick={() => setFolder(true)}
         >
@@ -559,12 +651,12 @@ export function Panel({
               className="rs-icon"
               onClick={() => navigate(p.parts.slice(0, -1))}
               disabled={!p.parts.length}
-              title="Subir um nível"
+              title="Subir um nível (⌘↑)"
               aria-label="Subir um nível"
             >
               <ArrowUp size={14} />
             </button>
-            <nav className="rs-crumbs" aria-label="Caminho atual">
+            <nav ref={crumbs} className="rs-crumbs" aria-label="Caminho atual">
               <button onClick={() => navigate([])} title={p.path}>
                 {rootName}
               </button>
@@ -583,9 +675,11 @@ export function Panel({
             <label>
               <Search size={13} />
               <input
+                ref={searchBox}
+                aria-keyshortcuts="Meta+f Control+f"
                 aria-label={searchLabel}
                 value={p.query}
-                placeholder="Buscar na pasta"
+                placeholder="Buscar na pasta  ⌘F"
                 onChange={(e) => {
                   p.search(e.target.value);
                   p.select([]);
@@ -664,7 +758,7 @@ export function Panel({
                 )}
               </div>
             ) : (
-              rows.map((e) => {
+              rows.map((e, i) => {
                 const Icon = e.IsDir ? Folder : isVideo(e.Name) ? FileVideo : File;
                 const chosen = !isDestination && selected.has(e.Name);
                 return (
@@ -678,6 +772,8 @@ export function Panel({
                     }
                     onClick={(ev) => rowClick(e, ev)}
                     onContextMenu={(ev) => menuFor(ev, e)}
+                    data-entry-index={current * PAGE + i}
+                    tabIndex={-1}
                     data-drop-folder={e.IsDir ? e.Name : undefined}
                     draggable={!!onDrop && canCopy}
                     onDragStart={(ev) => dragStart(ev, e)}
