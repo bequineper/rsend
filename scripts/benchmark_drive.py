@@ -159,8 +159,10 @@ def main():
             direct = out_dir / "direct"
             direct.mkdir()
             target = direct / "synthetic.bin"
+            if target.exists():
+                raise RuntimeError("direct target already exists")
             before = budget.used()
-            _, wall = checked_run([rclone, "copyto", REMOTE + sandbox + "/pure/synthetic.bin", str(target), "--immutable", "--checksum"], budget)
+            _, wall = checked_run([rclone, "copyto", REMOTE + sandbox + "/pure/synthetic.bin", str(target)], budget)
             verified = target.is_file() and target.stat().st_size == SIZE and sha256(target) == expected_hash
             record({"event": "transfer", "variant": "direct-terminal", "direction": "download", "wallSeconds": wall, "mbps": SIZE * 8 / wall / 1_000_000, "linkBytes": budget.used() - before, "sha256Verified": verified})
             if not verified:
