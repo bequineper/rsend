@@ -113,6 +113,8 @@ def main():
             print(json.dumps(item, sort_keys=True), flush=True)
         record({"event": "created", "sandbox": sandbox, "size": SIZE, "cap": CAP})
         try:
+            version = subprocess.check_output([rclone, "version"], text=True, timeout=10).splitlines()[0]
+            record({"event": "environment", "rcloneVersion": version, "architecture": os.uname().machine, "osRelease": os.uname().release, "benchmarkBinarySha256": sha256(BINARY)})
             source = source_dir / "synthetic.bin"
             digest = hashlib.sha256()
             with source.open("xb") as stream:
