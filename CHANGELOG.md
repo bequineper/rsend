@@ -2,6 +2,44 @@
 
 Todas as alterações relevantes do projeto RSend são registradas neste arquivo.
 
+## [Unreleased — `manus/product-experience-0.9`]
+
+Missão **0.9 Product Experience**: acabamento e uso da interface real (Tauri), sem novos motores, sem benchmarks e sem alterar parâmetros de desempenho. Base: `skydive/rsend-beta-engine` (PR #2), que mantém o rclone padrão como motor recomendado.
+
+### Backend Rust (`src-tauri/src/live.rs`, `live/auth.rs`)
+- `create_folder`: cria pasta no Mac (raiz aprovada, sem symlink, sem criar pais) ou no Google Drive (`rclone mkdir`); recusa nomes inválidos e itens existentes sem sobrescrever.
+- `drive_account_info`: e-mail/nome (`rclone config userinfo`), espaço total/usado/livre (`rclone about --json`) e estado (`connected` / `reauth` / `unavailable`). Nunca devolve tokens nem conteúdo do config.
+- `local_volumes`: volumes do Mac (`/Volumes` + `/`) e do Linux com espaço livre via `df -kP`.
+- `reconnect_drive`: renova a autorização de uma conexão existente (`rclone config reconnect`) sem recriar nem apagar a configuração.
+- `query` refatorado em `run_query` (sucesso + stdout + stderr) para diagnosticar o estado da conta.
+- Capability `opener:allow-open-path` para abrir pastas no Finder.
+- Testes: `parses_account_and_volume_outputs`, `creates_folders_without_overwriting`.
+
+### Explorador (`src/live/browser.ts`, `Panel.tsx`)
+- Breadcrumbs clicáveis, Voltar/Avançar (⌥← / ⌥→) e memória da última pasta válida por painel (volta à raiz se ela deixar de existir).
+- Ordenação por Nome, Tamanho e Modificado (pastas primeiro, datas por valor real).
+- Seleção com Shift (intervalo), Cmd/Ctrl (alternar), Cmd/Ctrl+A, Esc, Limpar, e indicador de quantidade e tamanho selecionados.
+- Menu de contexto (abrir, selecionar, enviar/baixar, nova pasta, atualizar, selecionar todos), sem opção de exclusão.
+- Arrastar e soltar entre os painéis abre a confirmação de cópia existente (proteção contra sobrescrita mantida).
+- Nova pasta com confirmação; estados de carregamento e erro amigáveis com "Voltar à raiz" e "Tentar de novo".
+
+### Transferências (`Transfers.tsx`, `history.ts`)
+- Layout responsivo (2 colunas em ≥1280 px, largura máxima em ultrawide); lote atual com progresso, MB/s e Mbps, tempo, média, máxima e ETA.
+- "Abrir destino/origem no Finder" quando o caminho é local; detalhes técnicos recolhidos.
+- Histórico persistente (até 100 registros, `rsend.live.history.v1`) com filtros Todas/Concluídas/Com erro/Canceladas, "Refazer lote" (reabre a confirmação) e "Limpar histórico" sem apagar arquivos.
+- Retomada por byte exibida apenas para motores que a suportam (Legado/Rust).
+
+### Contas, Configurações e Introdução
+- `Accounts.tsx`: cartões por conta com e-mail, barra de espaço, estado, Reconectar (reautentica sem apagar) e Abrir no explorador; volumes locais/externos com espaço livre.
+- `Settings.tsx`: categorias Geral, Transferências (padrão, com o painel de desempenho existente), Contas, Notificações (contador na barra lateral), Avançado (Performance Lab, motor experimental, notas técnicas) e Sobre.
+- `Onboarding.tsx`: 4 etapas (Boas-vindas, Google Drive, Pasta do Mac, Transferir), com "Pular introdução" e "Ver introdução novamente" em Configurações → Geral (`rsend.onboarding.v1`).
+- Botão "Abrir demonstração" restrito ao modo de desenvolvimento (`import.meta.env.DEV`), também no retorno da demonstração.
+- Textos técnicos removidos da UI principal (ZIP/atalhos/symlinks movidos para Avançado/Sobre).
+
+### Testes
+- `src/test/product-experience.test.tsx`: 15 testes (explorador, menu, DnD, erros, memória de pasta, introdução, categorias, contas, reconexão, transferências e histórico).
+- `live.test.tsx`/`queue.test.tsx` ajustados: introdução marcada como concluída e mock de `revealItemInDir`.
+
 ## [Unreleased — `manus/performance-engine-v2`]
 
 ### Pesquisa e Documentação

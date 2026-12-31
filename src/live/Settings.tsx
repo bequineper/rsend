@@ -134,6 +134,7 @@ export function Settings({
               </div>
               <input
                 type="checkbox"
+                aria-label="Contador na barra lateral"
                 checked={showBadge}
                 onChange={(e) => onShowBadge(e.target.checked)}
               />

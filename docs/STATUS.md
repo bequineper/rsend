@@ -2,6 +2,16 @@
 
 Este documento existe para que qualquer engenheiro ou agente de IA continue o trabalho imediatamente sem precisar ler o histórico da conversa anterior.
 
+## 0. Missão 0.9 — Product Experience (`manus/product-experience-0.9`)
+- **Branch**: `manus/product-experience-0.9`, criada de `skydive/rsend-beta-engine` (PR #2). PR aberto contra `skydive/rsend-beta-engine`; nenhum merge feito.
+- **Escopo**: interface real (`src/live/`). Não toca motores, parâmetros de desempenho, benchmarks nem a demonstração (`src/screens/`). O modo `Auto` continua `RclonePure` (política do Skydive).
+- **Comandos novos**: `create_folder`, `drive_account_info`, `local_volumes`, `reconnect_drive`.
+- **Componentes novos**: `Transfers.tsx` (+ `history.ts`), `Accounts.tsx`, `Settings.tsx` (categorias), `Onboarding.tsx`.
+- **Explorador**: histórico de navegação, breadcrumbs, seleção Shift/Cmd/Ctrl+A/Esc, ordenação, menu de contexto, DnD entre painéis, nova pasta, memória da última pasta (`rsend.live.pane.<id>.v1`).
+- **Persistência local**: `rsend.live.history.v1` (até 100), `rsend.onboarding.v1`.
+- **Validação**: `tsc` limpo; `vitest` 8 arquivos / 49 testes; `cargo test` 50 passaram + 1 ignorado; `clippy` sem novos avisos (resta `Tuning::buffer` sem uso, herdado do Skydive); `npm run build` OK.
+- **Pendente/limitações**: notificações do sistema não implementadas (WebView do macOS não suporta a API Web; exige plugin de notificação) — a categoria mostra apenas o contador real da barra lateral. Validação visual em macOS real não executada neste ambiente Linux. Espaço da conta depende de `rclone about`; algumas contas não informam.
+
 ## 1. Identificação do Repositório e Branch
 - **Repositório**: `https://github.com/bequineper/rsend`
 - **Branch de trabalho**: `manus/performance-engine-v2` (baseada em `main` @ `0192fe1`, RSend `0.6.0`)

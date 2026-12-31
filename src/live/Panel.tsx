@@ -318,7 +318,7 @@ export function Panel({
       items.splice(2, 0, {
         label: cloud ? "Baixar para o Mac" : "Enviar para o Google Drive",
         run: copy,
-        disabled: !canCopy || !p.selected.length,
+        disabled: !canCopy,
       });
     }
     setMenu({ x: ev.clientX, y: ev.clientY, items });

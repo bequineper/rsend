@@ -716,6 +716,7 @@ export function Live({ onDemo }: { onDemo: () => void }) {
                         pane={mac}
                         choose={pick}
                         copy={() => prepare(true)}
+                        notice={setExplorerNotice}
                         onDrop={(names) => prepare(false, names)}
                         dropHint="Solte para baixar para esta pasta"
                         canCopy={canCopy}
@@ -726,6 +727,7 @@ export function Live({ onDemo }: { onDemo: () => void }) {
                         drives={setup?.drives ?? []}
                         choose={() => go("accounts")}
                         copy={() => prepare(false)}
+                        notice={setExplorerNotice}
                         onDrop={(names) => prepare(true, names)}
                         dropHint="Solte para enviar para esta pasta"
                         canCopy={canCopy}

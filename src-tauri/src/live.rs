@@ -661,11 +661,9 @@ fn mount_points() -> Vec<PathBuf> {
     bases.push(PathBuf::from("/Volumes"));
     #[cfg(not(target_os = "macos"))]
     {
-        if let Ok(user) = std::env::var("USER") {
-            if valid(&user) {
-                bases.push(PathBuf::from(format!("/media/{user}")));
-                bases.push(PathBuf::from(format!("/run/media/{user}")));
-            }
+        if let Some(user) = std::env::var("USER").ok().filter(|u| valid(u)) {
+            bases.push(PathBuf::from(format!("/media/{user}")));
+            bases.push(PathBuf::from(format!("/run/media/{user}")));
         }
         bases.push(PathBuf::from("/media"));
         bases.push(PathBuf::from("/mnt"));
