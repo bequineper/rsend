@@ -51,3 +51,6 @@ O pacote oficial `google.golang.org/api/drive/v3` fornece acesso à API Drive e 
 
 ## gdrive CLI
 O cliente Go prasmussen/gdrive está arquivado desde 19/04/2023: https://github.com/prasmussen/gdrive. O sucessor glotlabs/gdrive é Rust e seu README declara apenas funcionalidades básicas: https://github.com/glotlabs/gdrive. Nenhum foi instalado ou medido; não há evidência aqui de superioridade ao rclone.
+
+## Cyberduck
+A documentação de downloads informa opção de segmentação para arquivos maiores que 100 MB, com múltiplas conexões e mesclagem posterior, que pode demorar: https://docs.cyberduck.io/cyberduck/download/. A página não estabelece superioridade no Drive; não instalamos nem medimos esse cliente.
